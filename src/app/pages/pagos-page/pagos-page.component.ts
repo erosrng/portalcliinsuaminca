@@ -164,8 +164,10 @@ export class PagosPageComponent implements OnInit, OnDestroy {
   facturasACancelarVisual: string = '';
   montoACancelar: number = 0;
   montoACancelard: number = 0;
-  /** Monto que el cliente indica que pagó/transfirió. Empieza vacío a propósito. */
+  /** Monto que el cliente indica que pagó/transfirió. Se sugiere con el total seleccionado. */
   montoPagado: number | null = null;
+  /** true cuando el cliente ya editó el monto manualmente. */
+  private montoPagadoManual = false;
   pagoPreview: PagoFacturaPreview[] = [];
 
   isResponsiveMode: boolean = false;
@@ -647,6 +649,7 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
         this.monto = 0;
         this.montoACancelar=0;
         this.montoPagado = null;
+        this.montoPagadoManual = false;
         this.pagoPreview = [];
     }
 
@@ -734,6 +737,7 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
 
     this.montoACancelar = 0;
     this.montoPagado = null;
+    this.montoPagadoManual = false;
     this.pagoPreview = [];
 
     this.archivoComprobante = null;
@@ -749,6 +753,7 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
     this.montoACancelar = 0;
     this.montoACancelard = 0;
     this.montoPagado = null;
+    this.montoPagadoManual = false;
     this.pagoPreview = [];
     this.facturasACancelar = '';
     this.facturasACancelarVisual = '';
@@ -924,10 +929,19 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
     const clavesSeleccionadas = this.getSelectedKeys();
     if (clavesSeleccionadas.length === 0) {
       this.montoPagado = null;
+      this.montoPagadoManual = false;
       this.actualizarMonto();
+      this.actualizarFacturasACancelar();
       return;
     }
-    // No se rellena automáticamente: el cliente debe escribir cuánto pagó.
+
+    // Mientras el cliente no edite el monto, se sugiere el total seleccionado.
+    // Así al marcar facturas ve de inmediato cuánto debería pagar y cómo se
+    // distribuiría; puede cambiarlo si transfirió menos.
+    if (!this.montoPagadoManual) {
+      this.montoPagado = this.getTotalSeleccionado();
+    }
+
     this.distribuirMontoEntreFacturas();
   }
 
@@ -1119,6 +1133,7 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
 
     /** El cliente escribió el monto pagado; se distribuye entre las facturas. */
     onMontoPagadoChange(): void {
+      this.montoPagadoManual = Number(this.montoPagado) > 0;
       this.distribuirMontoEntreFacturas();
     }
 
@@ -1541,10 +1556,13 @@ onFileSelected(event: Event): void {
     }).join('');
 
     return await Swal.fire({
-      title: `¿Estás seguro que pagaste ${montoFormateado}?`,
+      title: '¿Este es el monto que transferiste?',
       html: `
         <div class="text-left">
-          <p class="mb-2">Ese monto se distribuirá en las siguientes facturas:</p>
+          <p style="font-size: 1.4rem; margin-bottom: 0.5rem;">
+            Monto transferido: <strong>${montoFormateado}</strong>
+          </p>
+          <p class="mb-2">Se abonará en las siguientes facturas:</p>
           <div class="mt-2" style="max-height: 200px; overflow-y: auto; background: #f8f9fa; padding: 10px; border-radius: 5px;">
             ${detallesFacturas}
           </div>
@@ -1558,7 +1576,7 @@ onFileSelected(event: Event): void {
       `,
       icon: 'question',
       showCancelButton: true,
-      confirmButtonText: 'Sí, el monto es correcto',
+      confirmButtonText: 'Sí, es correcto',
       cancelButtonText: 'Cancelar',
       confirmButtonColor: '#1a237e',
       cancelButtonColor: '#d33'

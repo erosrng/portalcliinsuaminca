@@ -133,9 +133,9 @@
                           </div>
                         </div>
 
-                        <!-- Monto que el cliente pagó / transfirió -->
-                        <div class="form-group amount-group">
-                          <h3 class="ofertas-title pagos__title">Monto pagado / transferido</h3>
+                        <!-- Monto que el cliente transfirió -->
+                        <div class="form-group amount-group amount-group--transferido">
+                          <h3 class="ofertas-title pagos__title">Monto transferido <span class="required-mark">*</span></h3>
                           <input type="number"
                                  class="form-control"
                                  [(ngModel)]="montoPagado"
@@ -150,8 +150,8 @@
                                  required
                                  placeholder="Ingrese el monto transferido">
                           <small class="amount-note">
-                            Escriba el monto que pagó o transfirió. Se distribuirá entre las facturas seleccionadas,
-                            en el orden en que las marca. No se toma automáticamente del total.
+                            Este es el monto sugerido según las facturas seleccionadas.
+                            Si transferiste menos, cámbialo antes de confirmar.
                           </small>
                           <small class="amount-note" *ngIf="selectedCount > 0">
                             Total de facturas seleccionadas:
@@ -162,24 +162,12 @@
                             <strong>Bs {{ formatearMonto(saldoRestanteSeleccionado) }}</strong>
                           </small>
                           <small class="amount-note text-danger" *ngIf="montoExcedeSeleccionado">
-                            El monto pagado supera el total de las facturas seleccionadas
+                            El monto transferido supera el total de las facturas seleccionadas
                             (Bs {{ formatearMonto(getTotalSeleccionado()) }}).
                             Seleccione más facturas o ajuste el monto.
                           </small>
                           <small class="amount-note" *ngIf="selectedCount > 0 && !montoPagadoIngresado">
-                            Escriba el monto pagado para ver cómo se distribuye.
-                          </small>
-                        </div>
-
-                        <!-- Total que se distribuirá en las facturas -->
-                        <div class="form-group amount-group" *ngIf="selectedCount > 0 && montoACancelar > 0">
-                          <h3 class="ofertas-title pagos__title">Monto a distribuir en facturas</h3>
-                          <div class="amount-display">
-                            {{ formatearMonto(montoACancelar) }}
-                            <span class="currency-symbol">Bs</span>
-                          </div>
-                          <small class="amount-note">
-                            Es la suma de los montos que se aplicarán a cada factura. Abajo puede ver el desglose.
+                            Escriba el monto transferido para ver cómo se distribuye.
                           </small>
                         </div>
 
