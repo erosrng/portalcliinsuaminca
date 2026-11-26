@@ -133,34 +133,47 @@
                           </div>
                         </div>
 
-                        <!-- Monto global que el cliente va a pagar -->
+                        <!-- Monto que el cliente pagó / transfirió -->
                         <div class="form-group amount-group">
-                          <h3 class="ofertas-title pagos__title">Monto que va a pagar</h3>
+                          <h3 class="ofertas-title pagos__title">Monto pagado / transferido</h3>
                           <input type="number"
                                  class="form-control"
                                  [(ngModel)]="montoPagado"
                                  name="monto_pagado"
-                                 (change)="onMontoPagadoChange()"
+                                 (ngModelChange)="onMontoPagadoChange()"
                                  (keydown.enter)="$event.preventDefault()"
                                  (keypress)="soloNumerosMonto($event)"
                                  (wheel)="onWheel($event)"
                                  [min]="0"
                                  step="0.01"
                                  inputmode="decimal"
-                                 placeholder="Ej. 50000.00">
+                                 required
+                                 placeholder="Ingrese el monto transferido">
                           <small class="amount-note">
-                            Se distribuye automáticamente entre las facturas seleccionadas, en el orden en que las marca.
-                            Si escribe más que el total pendiente, se ajusta al total.
+                            Escriba el monto que pagó o transfirió. Se distribuirá entre las facturas seleccionadas,
+                            en el orden en que las marca. No se toma automáticamente del total.
                           </small>
                           <small class="amount-note" *ngIf="selectedCount > 0">
-                            Total pendiente de las facturas seleccionadas:
+                            Total de facturas seleccionadas:
                             <strong>Bs {{ formatearMonto(getTotalSeleccionado()) }}</strong>
+                          </small>
+                          <small class="amount-note" *ngIf="mostrarSaldoRestante">
+                            Saldo restante de las facturas seleccionadas:
+                            <strong>Bs {{ formatearMonto(saldoRestanteSeleccionado) }}</strong>
+                          </small>
+                          <small class="amount-note text-danger" *ngIf="montoExcedeSeleccionado">
+                            El monto pagado supera el total de las facturas seleccionadas
+                            (Bs {{ formatearMonto(getTotalSeleccionado()) }}).
+                            Seleccione más facturas o ajuste el monto.
+                          </small>
+                          <small class="amount-note" *ngIf="selectedCount > 0 && !montoPagadoIngresado">
+                            Escriba el monto pagado para ver cómo se distribuye.
                           </small>
                         </div>
 
-                        <!-- Total asignado automáticamente -->
-                        <div class="form-group amount-group" *ngIf="selectedCount > 0">
-                          <h3 class="ofertas-title pagos__title">Total asignado</h3>
+                        <!-- Total que se distribuirá en las facturas -->
+                        <div class="form-group amount-group" *ngIf="selectedCount > 0 && montoACancelar > 0">
+                          <h3 class="ofertas-title pagos__title">Monto a distribuir en facturas</h3>
                           <div class="amount-display">
                             {{ formatearMonto(montoACancelar) }}
                             <span class="currency-symbol">Bs</span>
@@ -171,7 +184,7 @@
                         </div>
 
                                   
-      <div *ngIf="selectedCount > 0" class="selected-invoices-section mt-4">
+      <div *ngIf="selectedCount > 0 && montoACancelar > 0" class="selected-invoices-section mt-4">
         <div class="selected-invoices-head">
           <h3 class="ofertas-title pagos__title">Distribución por factura</h3>
           <span class="selected-invoices-count">
@@ -282,7 +295,7 @@
                         </div>
 
                         <!-- Vista previa técnica: exactamente lo que recibe el API -->
-                        <details class="pago-preview" *ngIf="selectedCount > 0">
+                        <details class="pago-preview" *ngIf="selectedCount > 0 && montoACancelar > 0">
                           <summary>
                             <span><i class="fas fa-code me-1"></i> Ver lo que se enviará al API</span>
                             <span class="pago-preview-total">Bs {{ formatearMonto(montoACancelar) }}</span>
@@ -424,7 +437,7 @@
                               <span>Botón de Pagos <strong>BBVA</strong> Provincial</span>
                             </button>
                             <small *ngIf="!bbvaUsarMock" class="bbva-pay-note">
-                              Será redirigido a la pasarela segura de BBVA Provincial.
+                              Se abrirá la pasarela segura de BBVA Provincial en una ventana emergente.
                             </small>
                           </div>
 
@@ -516,7 +529,7 @@
                 
                         <!-- Botón de Envío -->
                         <button type="submit" class="submit-btn" *ngIf="!esPagoBBVA"
-                        [disabled]="!numeroReferencia || !cuentaSeleccionada || !fechaTransferencia || montoACancelar <= 0 || !archivoComprobante"
+                        [disabled]="!numeroReferencia || !cuentaSeleccionada || !fechaTransferencia || !montoPagadoIngresado || montoExcedeSeleccionado || montoACancelar <= 0 || !archivoComprobante"
                         (click)="enviapago()">
                           Registrar Pago
                           <i class="fas fa-paper-plane"></i>
@@ -795,8 +808,8 @@
       <i class="fas fa-shield-alt bbva-confirm-icon"></i>
       <h3>Continuar con BBVA Provincial</h3>
       <p>
-        Por seguridad, BBVA no permite mostrar su pasarela dentro de otros portales.
-        Al continuar, se abrirá en esta misma pestaña.
+        BBVA abrirá su pasarela segura en una ventana emergente.
+        Permita las ventanas emergentes para este sitio.
       </p>
 
       <div class="bbva-confirm-amount">

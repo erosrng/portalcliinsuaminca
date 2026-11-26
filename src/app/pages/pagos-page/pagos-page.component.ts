@@ -142,6 +142,7 @@ export class PagosPageComponent implements OnInit, OnDestroy {
   private bbvaRetornoTimeout?: ReturnType<typeof setTimeout>;
   private bbvaVisibilityHandler?: () => void;
   private bbvaPageshowHandler?: () => void;
+  private bbvaPopupWatcher?: ReturnType<typeof setInterval>;
   private readonly bbvaPollIntervaloMs = 5000;
   private readonly bbvaPollMaxIntentos = 120; // 120 * 5s = 10 minutos
   private readonly bbvaStorageKey = 'ultimoComprobanteBBVA';
@@ -163,10 +164,8 @@ export class PagosPageComponent implements OnInit, OnDestroy {
   facturasACancelarVisual: string = '';
   montoACancelar: number = 0;
   montoACancelard: number = 0;
-  /** Monto total que el cliente dice que va a pagar. Se distribuye entre las facturas. */
+  /** Monto que el cliente indica que pagó/transfirió. Empieza vacío a propósito. */
   montoPagado: number | null = null;
-  /** true cuando el cliente escribió un monto propio (no el total automático). */
-  private montoPagadoManual = false;
   pagoPreview: PagoFacturaPreview[] = [];
 
   isResponsiveMode: boolean = false;
@@ -270,6 +269,7 @@ public deudaTotalAbsoluta: number = 0;
       window.removeEventListener('pageshow', this.bbvaPageshowHandler);
     }
     this.cancelarPollingBBVA();
+    this.clearBbvaPopupWatcher();
     this.clienteSubscription.unsubscribe();
     this.subscriptions.forEach(sub => sub.unsubscribe());
   }
@@ -647,7 +647,6 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
         this.monto = 0;
         this.montoACancelar=0;
         this.montoPagado = null;
-        this.montoPagadoManual = false;
         this.pagoPreview = [];
     }
 
@@ -735,7 +734,6 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
 
     this.montoACancelar = 0;
     this.montoPagado = null;
-    this.montoPagadoManual = false;
     this.pagoPreview = [];
 
     this.archivoComprobante = null;
@@ -751,7 +749,6 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
     this.montoACancelar = 0;
     this.montoACancelard = 0;
     this.montoPagado = null;
-    this.montoPagadoManual = false;
     this.pagoPreview = [];
     this.facturasACancelar = '';
     this.facturasACancelarVisual = '';
@@ -927,14 +924,10 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
     const clavesSeleccionadas = this.getSelectedKeys();
     if (clavesSeleccionadas.length === 0) {
       this.montoPagado = null;
-      this.montoPagadoManual = false;
       this.actualizarMonto();
       return;
     }
-    if (!this.montoPagadoManual) {
-      // Sin monto manual, se propone el total completo de lo seleccionado.
-      this.montoPagado = this.getTotalSeleccionado();
-    }
+    // No se rellena automáticamente: el cliente debe escribir cuánto pagó.
     this.distribuirMontoEntreFacturas();
   }
 
@@ -1008,6 +1001,34 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
           0
         )
       );
+    }
+
+    /** El cliente ya escribió un monto pagado. */
+    get montoPagadoIngresado(): boolean {
+      return this.montoPagado !== null && Number(this.montoPagado) > 0;
+    }
+
+    /** Diferencia entre el total seleccionado y lo que el cliente dice que pagó. */
+    get saldoRestanteSeleccionado(): number {
+      return this.redondear(
+        Math.max(0, this.getTotalSeleccionado() - (Number(this.montoPagado) || 0))
+      );
+    }
+
+    get mostrarSaldoRestante(): boolean {
+      return this.selectedCount > 0 &&
+        this.montoPagadoIngresado &&
+        this.saldoRestanteSeleccionado > 0;
+    }
+
+    /** El monto escrito supera el total de las facturas seleccionadas. */
+    get montoExcedeSeleccionado(): boolean {
+      if (this.selectedCount === 0) {
+        return false;
+      }
+      const pagadoCents = Math.round((Number(this.montoPagado) || 0) * 100);
+      const totalCents = Math.round(this.getTotalSeleccionado() * 100);
+      return pagadoCents > totalCents;
     }
 
     trackByKey(_index: number, key: string): string {
@@ -1096,9 +1117,8 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
         });
     }
 
-    /** El cliente escribió el monto global; a partir de aquí se respeta ese valor. */
+    /** El cliente escribió el monto pagado; se distribuye entre las facturas. */
     onMontoPagadoChange(): void {
-      this.montoPagadoManual = Number(this.montoPagado) > 0;
       this.distribuirMontoEntreFacturas();
     }
 
@@ -1125,7 +1145,6 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
           this.selectedRowsMap[key].montoAPagar = 0;
           this.selectedRowsMap[key].montoAPagarD = 0;
         });
-        this.montoPagado = 0;
         this.actualizarMonto();
         this.actualizarFacturasACancelar();
         return;
@@ -1133,15 +1152,11 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
 
       let montoCents = Math.round(Math.max(0, Number(this.montoPagado) || 0) * 100);
 
+      // Si el monto supera el total seleccionado, solo se distribuye hasta el
+      // total. El monto escrito por el cliente se conserva para mostrar la
+      // diferencia y evitar cambiarlo sin que se dé cuenta.
       if (montoCents > totalCents) {
         montoCents = totalCents;
-        this.montoPagado = totalCents / 100;
-        Swal.fire({
-          title: 'Atención',
-          text: `El monto a pagar no puede superar el total seleccionado (${this.formatearMonto(totalCents / 100)} Bs).`,
-          icon: 'warning',
-          confirmButtonText: 'Entendido'
-        });
       }
 
       let restanteCents = montoCents;
@@ -1441,6 +1456,24 @@ onFileSelected(event: Event): void {
     this.isLoading = true;
     const codCli = this.codCliActivo || this.authService.getCodCli();
 
+    // El monto pagado es obligatorio y lo escribe el cliente.
+    const montoPagado = Number(this.montoPagado);
+    if (!this.montoPagado || Number.isNaN(montoPagado) || montoPagado <= 0) {
+      Swal.fire('Error', 'Debe ingresar el monto que pagó o transfirió.', 'error');
+      this.isLoading = false;
+      return;
+    }
+
+    if (this.montoExcedeSeleccionado) {
+      Swal.fire(
+        'Error',
+        'El monto pagado supera el total de las facturas seleccionadas. Seleccione más facturas o ajuste el monto.',
+        'error'
+      );
+      this.isLoading = false;
+      return;
+    }
+
     // Validar datos obligatorios
     if (!this.numeroReferencia || !this.montoACancelar || !this.cuentaSeleccionada || !this.fechaTransferencia || !this.metodoPagoSeleccionado) {
       Swal.fire('Error', 'Por favor complete todos los campos obligatorios', 'error');
@@ -1484,53 +1517,50 @@ onFileSelected(event: Event): void {
 
   // Función para mostrar la confirmación del pago
   private async mostrarConfirmacionPago(facturasSeleccionadas: PagoFacturaPayload[]): Promise<any> {
-    // 1. Definimos el símbolo explícitamente según tu lógica
     const simboloMoneda = this.metodoPagoSeleccionado === 'VES' ? 'Bs ' : '$ ';
+    const montoPagado = this.redondear(Number(this.montoPagado) || 0);
+    const totalSeleccionado = this.redondear(this.getTotalSeleccionado());
 
-    // 2. Usamos montoACancelar (que es el que usas en el resto del componente)
-    // Forzamos el formato 'es-VE' para asegurar que el separador de miles sea punto y decimal coma,
-    // o 'en-US' si prefieres lo contrario, pero FIJO para todos los navegadores.
-    const totalFormateado = simboloMoneda + this.montoACancelar.toLocaleString('es-VE', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2
-    });
-
-    const detallesFacturas = facturasSeleccionadas.map(f => {
-      // CORRECCIÓN ERROR UNDEFINED: Usamos montoAPagar que es el nombre
-      // que asignaste en el método enviapago
-      const montoIndividual = f.montoAPagar || 0;
-      const montoFormateado = simboloMoneda + montoIndividual.toLocaleString('es-VE', {
+    const formatear = (valor: number): string =>
+      simboloMoneda + valor.toLocaleString('es-VE', {
         minimumFractionDigits: 2,
         maximumFractionDigits: 2
       });
 
+    const montoFormateado = formatear(montoPagado);
+    const totalSeleccionadoFormateado = formatear(totalSeleccionado);
+
+    const detallesFacturas = facturasSeleccionadas.map(f => {
+      const montoIndividual = f.montoAPagar || 0;
       return `
         <div class="d-flex justify-content-between border-bottom pb-1 mb-1">
           <span>${f.tipo_doc}-${formatearNumeroFacturaVisual(f.numero)}</span>
-          <span>${montoFormateado}</span>
+          <span>${formatear(montoIndividual)}</span>
         </div>
       `;
     }).join('');
 
     return await Swal.fire({
-      // Título más directo y profesional
-      title: 'Confirmación de Pago',
+      title: `¿Estás seguro que pagaste ${montoFormateado}?`,
       html: `
         <div class="text-left">
-          <p class="mb-2">Por favor, verifique que el monto coincida exactamente con su comprobante:</p>
-          <p style="font-size: 1.4rem;">Total a Reportar: <strong>${totalFormateado}</strong></p>
-          <hr>
-          <p><strong>Detalle de Facturas (${facturasSeleccionadas.length}):</strong></p>
+          <p class="mb-2">Ese monto se distribuirá en las siguientes facturas:</p>
           <div class="mt-2" style="max-height: 200px; overflow-y: auto; background: #f8f9fa; padding: 10px; border-radius: 5px;">
             ${detallesFacturas}
           </div>
+          <p class="mt-2 mb-0">
+            Total de las facturas seleccionadas: <strong>${totalSeleccionadoFormateado}</strong>
+          </p>
+          ${montoPagado < totalSeleccionado
+            ? '<p class="text-muted mt-1 mb-0">El resto del total seleccionado quedará pendiente.</p>'
+            : ''}
         </div>
       `,
-      icon: 'info', // 'info' suele verse más limpio para confirmaciones de datos
+      icon: 'question',
       showCancelButton: true,
-      confirmButtonText: 'Sí, enviar pago',
+      confirmButtonText: 'Sí, el monto es correcto',
       cancelButtonText: 'Cancelar',
-      confirmButtonColor: '#1a237e', // Color azul institucional (similar al de BDV/Banesco)
+      confirmButtonColor: '#1a237e',
       cancelButtonColor: '#d33'
     });
   }
@@ -2041,6 +2071,7 @@ private resetEstadoBBVA(): void {
   this.bbvaConsultaId++;
   this.bbvaGeneracionId++;
   this.cancelarPollingBBVA();
+  this.clearBbvaPopupWatcher();
   this.bbvaEstado = null;
   this.bbvaMensaje = '';
   this.bbvaReferencia = '';
@@ -2077,7 +2108,7 @@ private dibujarBotonBBVA(params: BBVAParametrosBoton): void {
   form.id = 'bbvaPayForm';
   form.method = 'post';
   form.action = params.url;
-  form.target = 'bbvaPayFrame';
+  form.target = 'bbvaPayPopup';
   form.rel = 'noopener noreferrer';
   form.acceptCharset = 'UTF-8';
   form.style.display = 'none';
@@ -2093,8 +2124,9 @@ private dibujarBotonBBVA(params: BBVAParametrosBoton): void {
     opcion: String(params.opcion ?? 1),
   };
 
-  // Algunas versiones de la pasarela usan apiKey en lugar de apikey.
+  // Algunas versiones de la pasarela usan apiKey/API_KEY en lugar de apikey.
   campos['apiKey'] = params.apikey;
+  campos['API_KEY'] = params.apikey;
 
   Object.entries(campos).forEach(([nombre, valor]) => {
     const input = document.createElement('input');
@@ -2113,12 +2145,56 @@ enviarFormularioBBVA(): void {
   this.bbvaModalAbierto = true;
 }
 
-/** Envía el formulario a BBVA en la misma pestaña. */
+/** Abre la pasarela de BBVA en una ventana emergente. */
 continuarPagoBBVA(): void {
   const form = document.getElementById('bbvaPayForm') as HTMLFormElement | null;
   if (!form) return;
-  form.target = '_self';
+
+  const ancho = 620;
+  const alto = 820;
+  const left = Math.max(0, Math.round((window.screen.width - ancho) / 2));
+  const top = Math.max(0, Math.round((window.screen.height - alto) / 2));
+
+  const popup = window.open(
+    '',
+    'bbvaPayPopup',
+    `popup=yes,width=${ancho},height=${alto},left=${left},top=${top},resizable=yes,scrollbars=yes`
+  );
+
+  if (!popup) {
+    Swal.fire({
+      title: 'Ventana bloqueada',
+      text: 'El navegador bloqueó la ventana de BBVA. Permita las ventanas emergentes para este sitio e intente de nuevo.',
+      icon: 'warning',
+      confirmButtonText: 'Entendido'
+    });
+    return;
+  }
+
+  this.bbvaModalAbierto = false;
+  form.target = 'bbvaPayPopup';
   form.submit();
+  popup.focus();
+  this.vigilarPopupBBVA(popup);
+}
+
+private vigilarPopupBBVA(popup: Window): void {
+  this.clearBbvaPopupWatcher();
+  this.bbvaPopupWatcher = setInterval(() => {
+    if (popup.closed) {
+      this.clearBbvaPopupWatcher();
+      if (this.bbvaComprobante) {
+        this.consultarEstadoBBVA(false, false);
+      }
+    }
+  }, 1000);
+}
+
+private clearBbvaPopupWatcher(): void {
+  if (this.bbvaPopupWatcher) {
+    clearInterval(this.bbvaPopupWatcher);
+    this.bbvaPopupWatcher = undefined;
+  }
 }
 
 cerrarModalBBVA(): void {
