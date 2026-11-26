@@ -19,6 +19,20 @@ import { NavBarComponent } from "../../components/nav-bar/nav-bar.component";
 import { FooterComponent } from "../../components/footer/footer.component";
 import Swal from 'sweetalert2';
 
+interface PagoHistorial {
+  idgecli?: string | number;
+  fecha?: string;
+  numero?: string;
+  bancocli?: string;
+  descrip?: string;
+  monto?: number | string;
+  status?: string;
+  verificado?: string;
+  origen?: string;
+  refbanco?: string;
+  [key: string]: unknown;
+}
+
 @Component({
   selector: 'app-historial-pagos',
   standalone: true,
@@ -36,7 +50,7 @@ export class HistorialPagosComponent implements OnInit {
   
   // Columnas para el historial de pagos
   displayedColumns: string[] = ['idgecli','fecha', 'referencia', 'descripcion', 'monto', 'status'];
-  dataSource = new MatTableDataSource<any>([]);
+  dataSource = new MatTableDataSource<PagoHistorial>([]);
 
   @ViewChild(MatPaginator) paginator!: MatPaginator;
   @ViewChild(MatSort) sort!: MatSort;
@@ -93,5 +107,25 @@ export class HistorialPagosComponent implements OnInit {
 
   formatearMonto(monto: any) {
     return parseFloat(monto).toLocaleString('es-VE', { minimumFractionDigits: 2 });
+  }
+
+  /** Indica si el pago trae datos de verificación bancaria en el historial. */
+  esPagoBBVA(element: PagoHistorial | null | undefined): boolean {
+    if (!element) return false;
+
+    const tieneOrigen =
+      element.origen !== undefined &&
+      element.origen !== null &&
+      element.origen !== '';
+    const tieneVerificacion =
+      element.verificado !== undefined &&
+      element.verificado !== null &&
+      element.verificado !== '';
+
+    return tieneOrigen || tieneVerificacion || !!element.refbanco;
+  }
+
+  estaVerificadoPorBanco(element: PagoHistorial | null | undefined): boolean {
+    return String(element?.verificado ?? '').toUpperCase() === 'S';
   }
 }

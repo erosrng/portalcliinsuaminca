@@ -1,7 +1,7 @@
- 
+
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, ViewChild } from '@angular/core';
-import { HttpClient, HttpHeaders } from '@angular/common/http';
+import { Component, OnDestroy, OnInit, ViewChild } from '@angular/core';
+import { HttpClient, HttpErrorResponse, HttpHeaders } from '@angular/common/http';
 import { MatPaginator, MatPaginatorModule, PageEvent } from '@angular/material/paginator';
 import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
@@ -22,11 +22,15 @@ import { SideBarComponent } from "../../components/side-bar/side-bar.component";
 import { MatTableModule } from '@angular/material/table';
 import Swal from 'sweetalert2';
 import { ClicardComponent } from "../../components/clicard/clicard.component";
-import { Subscription } from 'rxjs';
-import { FormsModule, ReactiveFormsModule, FormControl,Validators } from '@angular/forms'; 
+import { firstValueFrom, Subscription, timer } from 'rxjs';
+import { FormsModule, ReactiveFormsModule, FormControl,Validators } from '@angular/forms';
 import { NumeroFacturaVisualPipe, formatearNumeroFacturaVisual } from '../../pipes/numero-factura-visual.pipe';
-
-
+import {
+  BbvaProvincialService,
+  BBVAEstado,
+  BBVAFacturaPayload,
+  BBVAParametrosBoton,
+} from '../../services/bbva-provincial.service';
 
 interface FacturaSeleccionada {
   selected: boolean;
@@ -52,10 +56,36 @@ interface FacturaSeleccionada {
     mfactura: number;
     [key: string]: any;
   };
-  montoAPagar: number; 
-  montoAPagarD: number; 
-  montoTotalSeleccionado: number; 
-  montoTotalSeleccionadoD: number; 
+  montoAPagar: number;
+  montoAPagarD: number;
+}
+
+/** Resumen exacto de lo que se envía al API por cada factura. */
+interface PagoFacturaPreview {
+  key: string;
+  tipo_doc: string;
+  numero: string;
+  saldo: number;
+  /** Pronto pago aplicado (0 si ndpendi). */
+  ppago: number;
+  /** Diferencia cambiaria aplicada (0 si ndpendi). */
+  difc: number;
+  /** Retención de IVA descontada del monto a pagar. */
+  reteiva: number;
+  /** Valores originales de la factura, solo para mostrarlos en la UI. */
+  ppagoVisual: number;
+  difcVisual: number;
+  aplicaPpago: boolean;
+  aplicaDifc: boolean;
+  montoAPagar: number;
+  /** Monto bruto legado para la API actual: montoAPagar + ppago. */
+  abono: number;
+}
+
+interface PagoFacturaPayload extends PagoFacturaPreview {
+  monto: number;
+  cdolar: number;
+  preabono: number;
 }
 
 @Component({
@@ -81,7 +111,42 @@ interface FacturaSeleccionada {
   styleUrl: './pagos-page.component.scss'
 })
 
-export class PagosPageComponent implements OnInit {
+export class PagosPageComponent implements OnInit, OnDestroy {
+  /** Valor histórico que viaja al backend para el flujo manual. */
+  readonly tipoPagoManual = 'Pago Movil / Transferencia';
+  readonly tipoPagoBBVA = 'Pago en línea BBVA Provincial';
+
+  /** Bandera de configuración: mostrar el método BBVA en la UI. */
+  bbvaHabilitado = false;
+  readonly bbvaUsarMock: boolean;
+
+  // Estado del pago en línea BBVA Provincial
+  bbvaComprobante: string | null = null;
+  bbvaMonto: number = 0;
+  bbvaEstado: BBVAEstado | null = null;
+  bbvaMensaje: string = '';
+  bbvaReferencia: string = '';
+  bbvaFechaPago: string = '';
+  bbvaGenerando: boolean = false;
+  bbvaVerificando: boolean = false;
+  bbvaBotonListo: boolean = false;
+  bbvaModalAbierto: boolean = false;
+  bbvaError: string = '';
+  bbvaIntentosConsulta: number = 0;
+
+  private bbvaPollSubscription?: Subscription;
+  private bbvaConsultaId = 0;
+  private bbvaGeneracionId = 0;
+  private bbvaComprobanteCliente: string | null = null;
+  private bbvaClienteRecuperado: string | null = null;
+  private bbvaRetornoTimeout?: ReturnType<typeof setTimeout>;
+  private bbvaVisibilityHandler?: () => void;
+  private bbvaPageshowHandler?: () => void;
+  private readonly bbvaPollIntervaloMs = 5000;
+  private readonly bbvaPollMaxIntentos = 120; // 120 * 5s = 10 minutos
+  private readonly bbvaStorageKey = 'ultimoComprobanteBBVA';
+  private readonly bbvaStorageKeyCliente = 'ultimoComprobanteBBVACli';
+
   pagedPagos: any[] = [];
   search: string | null = null;
   currentPage = 1;
@@ -98,36 +163,25 @@ export class PagosPageComponent implements OnInit {
   facturasACancelarVisual: string = '';
   montoACancelar: number = 0;
   montoACancelard: number = 0;
-
-  //Monto seleccionado en las filas
-  montoSeleccionado: number = 0;
-  montoSeleccionadod: number = 0;
-
-  //montoPagado: number = 0;
-
-  saldoDisponible: number = 0;
-  saldoDisponibled: number = 0;
-
-  montoPagado: any = ''; 
-  montoPagadod: any = ''; 
-  montoNumerico: number = 0;
-
-  montoOriginalPagado: number = 0;
-  montoOriginalPagadod: number = 0;
+  /** Monto total que el cliente dice que va a pagar. Se distribuye entre las facturas. */
+  montoPagado: number | null = null;
+  /** true cuando el cliente escribió un monto propio (no el total automático). */
+  private montoPagadoManual = false;
+  pagoPreview: PagoFacturaPreview[] = [];
 
   isResponsiveMode: boolean = false;
 
   displayedColumns: string[] = [
-    'select', 'documento', 'emision', 'entregado', 'vence', 'dias', 
-    'monto', 'impuesto', 'reteiva', 'saldo', 'ppago', 'difc', 
+    'select', 'documento', 'emision', 'entregado', 'vence', 'dias',
+    'monto', 'impuesto', 'reteiva', 'saldo', 'ppago', 'difc',
     'cdolar', 'monto_dolar', 'saldo_dolar', 'mfactura'
   ];
 
   @ViewChild(MatSort) sort: MatSort = new MatSort();
-  private subscriptions: Subscription[] = []; 
+  private subscriptions: Subscription[] = [];
   private clienteSubscription: Subscription = new Subscription();
     public clienteData: any = {};
-  clienteControl = new FormControl(); 
+  clienteControl = new FormControl();
 public deudaTotalAbsoluta: number = 0;
 
   get ndpendiActivo(): boolean {
@@ -137,8 +191,12 @@ public deudaTotalAbsoluta: number = 0;
   constructor(
     private http: HttpClient,
     public authService: AuthService,
-    public portalcliLogicaService: PortalcliLogicaService
-  ) { }
+    public portalcliLogicaService: PortalcliLogicaService,
+    private bbvaProvincialService: BbvaProvincialService
+  ) {
+    this.bbvaHabilitado = this.bbvaProvincialService.bbvaHabilitado;
+    this.bbvaUsarMock = this.bbvaProvincialService.bbvaUsarMock;
+  }
 
   ngOnInit() {
     //this.fetchPagos();
@@ -150,14 +208,70 @@ public deudaTotalAbsoluta: number = 0;
         this.allPagos = [];
         this.pagedPagos = [];
         this.resetearCampos();
+
+        // Evita mostrar el comprobante de otro cliente si se cambia de farmacia.
+        const codCliActual = this.authService.getCodCli();
+        if (this.bbvaComprobanteCliente && codCliActual &&
+            this.bbvaComprobanteCliente !== codCliActual) {
+          this.resetEstadoBBVA();
+          this.bbvaComprobante = null;
+          this.bbvaMonto = 0;
+          this.bbvaComprobanteCliente = null;
+        }
+
         if (Object.keys(this.clienteData).length > 0 && this.fechaTransferencia) {
           this.fetchPagos();
+        }
+
+        // Si el cliente vuelve de la pasarela, el comprobante quedó guardado
+        // en localStorage. Se consulta el estado cuando el cliente ya cargó.
+        if (Object.keys(this.clienteData).length > 0) {
+          this.recuperarPagoBBVA();
         }
       }
     );
 
     this.checkScreenSize();
     window.addEventListener('resize', () => this.checkScreenSize());
+
+    // Respaldo por si la carga del cliente tarda o falla: al volver de la
+    // pasarela el comprobante ya está en localStorage y se puede consultar.
+    this.bbvaRetornoTimeout = setTimeout(() => {
+      if (!this.bbvaClienteRecuperado) {
+        this.recuperarPagoBBVA();
+      }
+    }, 1500);
+
+    // Al volver del banco en la misma pestaña (o desde bfcache), consultar
+    // el estado sin que el usuario tenga que pulsar "Verificar pago".
+    this.bbvaVisibilityHandler = () => {
+      if (document.visibilityState === 'visible' && this.bbvaComprobante) {
+        this.consultarEstadoBBVA(false, false);
+      }
+    };
+    document.addEventListener('visibilitychange', this.bbvaVisibilityHandler);
+
+    this.bbvaPageshowHandler = () => {
+      if (this.bbvaComprobante) {
+        this.consultarEstadoBBVA(false, false);
+      }
+    };
+    window.addEventListener('pageshow', this.bbvaPageshowHandler);
+  }
+
+  ngOnDestroy(): void {
+    if (this.bbvaRetornoTimeout) {
+      clearTimeout(this.bbvaRetornoTimeout);
+    }
+    if (this.bbvaVisibilityHandler) {
+      document.removeEventListener('visibilitychange', this.bbvaVisibilityHandler);
+    }
+    if (this.bbvaPageshowHandler) {
+      window.removeEventListener('pageshow', this.bbvaPageshowHandler);
+    }
+    this.cancelarPollingBBVA();
+    this.clienteSubscription.unsubscribe();
+    this.subscriptions.forEach(sub => sub.unsubscribe());
   }
 
   onClienteSeleccionado(cliente: any) {
@@ -169,19 +283,24 @@ public deudaTotalAbsoluta: number = 0;
   }
 
   metodoPagoSeleccionado: string = '';
-  tiposPago: string[] = []; 
+  tiposPago: string[] = [];
   mostrarSelectorCuenta: boolean = false;
   cuentaSeleccionada: any = null;
   cuentas: any[] = [];
   tipoPagoSeleccionado: string = '';
   identificacion: string = '';
-  fechaTransferencia: string = '';
+  fechaTransferencia: Date | string | null = null;
   fechaTransferenciaTexto: string = ''; // Fecha capturada del datepicker como YYYYMMDD (día visible)
   monto: number = 0;
   numeroReferencia: string = '';
   comprobante: any = null;
   sortColumn: string = 'numero';
   sortDirection: string = 'asc';
+
+  /** true cuando el método elegido es el botón de pago del banco. */
+  get esPagoBBVA(): boolean {
+    return this.tipoPagoSeleccionado === this.tipoPagoBBVA;
+  }
 
   showConRetencionOnly: boolean = false;
 
@@ -218,9 +337,9 @@ public deudaTotalAbsoluta: number = 0;
 
     // Si no tiene campo estado_retencion, asumir que no tiene retención
     if (!row.estado_retencion) return false;
-    
+
     const estado = row.estado_retencion.toLowerCase();
-    
+
     // Solo se pueden seleccionar las que tienen retención (en proceso o aprobada)
     return estado === 'en proceso' || estado === 'aprobada' || estado === 'procesada (web)';
   }
@@ -250,9 +369,9 @@ public deudaTotalAbsoluta: number = 0;
   // Obtiene icono para indicador visual
   getIconoRetencion(row: any): string {
     if (!row.estado_retencion) return 'fas fa-times-circle text-danger';
-    
+
     const estado = row.estado_retencion.toLowerCase();
-    
+
     switch(estado) {
       case 'en proceso':
         return 'fas fa-clock text-warning';
@@ -273,21 +392,21 @@ public deudaTotalAbsoluta: number = 0;
      if (this.clienteData?.tiva!='E') {
         return 'Cliente EXENTO - No requiere retención IVA\nFactura disponible para pago.';
     }
-  
+
     if (!row.estado_retencion || row.estado_retencion === 'Pendiente') {
       return 'Esta factura no tiene retención cargada. No se puede seleccionar.';
     }
-    
+
     let tooltip = `Estado: ${row.estado_retencion}`;
-    
+
     if (row.nrocomp_aprobado) {
       tooltip += `\nComprobante aprobado: ${row.nrocomp_aprobado}`;
     } else if (row.nrocomp_proceso) {
       tooltip += `\nComprobante en proceso: ${row.nrocomp_proceso}`;
     }
-    
+
     tooltip += `\nFactura disponible para pago.`;
-    
+
     return tooltip;
   }
 
@@ -304,9 +423,9 @@ public deudaTotalAbsoluta: number = 0;
   getBadgeClaseRetencion(row: any): string {
     if (!row.estado_retencion) {
         return this.clienteData?.tiva!='E' ? 'bg-info' : 'bg-danger';
-    }    
+    }
     const estado = row.estado_retencion.toLowerCase();
-    
+
     switch(estado) {
       case 'en proceso':
         return 'bg-warning text-dark';
@@ -350,8 +469,8 @@ public deudaTotalAbsoluta: number = 0;
 
     const numeroVisual = formatearNumeroFacturaVisual(row.numero);
     const mensaje = `La factura ${row.tipo_doc}-${numeroVisual} no tiene retención cargada.\n\nDebe cargar la retención primero en la sección correspondiente antes de poder seleccionarla para pago.`;
-    
-    row.selected = false; 
+
+    row.selected = false;
 
     // Opcional: Si manejas un mapa de filas seleccionadas, asegúrate de borrarla de ahí también
     const rowId = this.getRowId(row);
@@ -377,7 +496,7 @@ public deudaTotalAbsoluta: number = 0;
   // Este método es todo lo que necesitas
   toggleMostrarConRetencion(): void {
     this.isLoading = true;
-    
+
     if (this.showConRetencionOnly) {
       // Filtrar para mostrar solo las que tienen retención
       this.pagedPagos = this.allPagos
@@ -393,7 +512,7 @@ public deudaTotalAbsoluta: number = 0;
       // Mostrar todas
       this.updatePagedPagos();
     }
-    
+
     this.isLoading = false;
   }
 
@@ -406,7 +525,10 @@ public deudaTotalAbsoluta: number = 0;
   actualizarTiposPago() {
     switch (this.metodoPagoSeleccionado) {
       case 'VES':
-        this.tiposPago = ['Pago Movil / Transferencia'];
+        this.tiposPago = [this.tipoPagoManual];
+        if (this.bbvaHabilitado) {
+          this.tiposPago.push(this.tipoPagoBBVA);
+        }
         this.mostrarSelectorCuenta = false;
         this.cuentaSeleccionada = null;
         break;
@@ -425,6 +547,7 @@ public deudaTotalAbsoluta: number = 0;
         this.mostrarSelectorCuenta = false;
         this.cuentaSeleccionada = null;
     }
+    this.resetEstadoBBVA();
   }
 
 
@@ -475,15 +598,27 @@ public deudaTotalAbsoluta: number = 0;
 
   seleccionarTipoPago(tipo: string) {
     if (this.tipoPagoSeleccionado === tipo) {
-      this.tipoPagoSeleccionado = ''; 
+      this.tipoPagoSeleccionado = '';
     } else {
       this.tipoPagoSeleccionado = tipo;
     }
 
-    if (this.tipoPagoSeleccionado === 'Pago Movil / Transferencia' && this.metodoPagoSeleccionado === 'VES') {
+    this.cancelarPollingBBVA();
+    this.resetEstadoBBVA();
+
+    if (this.tipoPagoSeleccionado === this.tipoPagoBBVA && this.metodoPagoSeleccionado === 'VES') {
+      // El pago en línea no pide fecha al cliente, pero el listado de facturas
+      // se calcula con la fecha del día. Se asigna internamente.
+      this.limpiarSeleccionFacturas();
+      this.asegurarFechaBBVA();
+      this.mostrarSelectorCuenta = false;
+      this.cuentaSeleccionada = null;
+      this.fetchPagos();
+    } else if (this.tipoPagoSeleccionado === this.tipoPagoManual && this.metodoPagoSeleccionado === 'VES') {
+      this.limpiarSeleccionFacturas();
       this.mostrarSelectorCuenta = true;
       this.cargarCuentas();
-    }else if(this.metodoPagoSeleccionado === '$'){
+    } else if (this.metodoPagoSeleccionado === '$') {
       this.mostrarSelectorCuenta = true;
       this.cargarCuentas();
     } else {
@@ -511,11 +646,9 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
         this.comprobante = null;
         this.monto = 0;
         this.montoACancelar=0;
-        this.saldoDisponible = 0;
-        this.saldoDisponibled = 0;
-        this.montoSeleccionado=0;
-        this.montoPagado=0;
-        this.montoPagadod=0;
+        this.montoPagado = null;
+        this.montoPagadoManual = false;
+        this.pagoPreview = [];
     }
 
     // Actualizamos la fecha anterior para el próximo cambio
@@ -599,18 +732,31 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
     this.comprobante = null;
     this.monto = 0;
     this.metodoPagoSeleccionado = '';
-    this.saldoDisponible = 0;
-    this.saldoDisponibled = 0;
 
-    this.montoACancelar=0;
-    this.montoSeleccionado=0;
-    this.montoPagado=0;
-    this.montoPagadod=0;
+    this.montoACancelar = 0;
+    this.montoPagado = null;
+    this.montoPagadoManual = false;
+    this.pagoPreview = [];
 
     this.archivoComprobante = null;
     this.comprobanteNombre = '';
     this.facturasACancelar = '';
     this.facturasACancelarVisual = '';
+  }
+
+  /** Limpia la selección de facturas sin tocar los datos del método de pago. */
+  private limpiarSeleccionFacturas(): void {
+    this.selectedRowsMap = {};
+    this.selectedCount = 0;
+    this.montoACancelar = 0;
+    this.montoACancelard = 0;
+    this.montoPagado = null;
+    this.montoPagadoManual = false;
+    this.pagoPreview = [];
+    this.facturasACancelar = '';
+    this.facturasACancelarVisual = '';
+    this.updatePagedPagos();
+    this.actualizarMonto();
   }
 
   copiarAlPortapapeles(texto: string) {
@@ -643,7 +789,7 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
       // No hacemos nada si estamos mostrando solo seleccionados
       return;
     }
-    
+
     this.isLoading = true;
     this.currentPage = event.pageIndex + 1;
     this.itemsPerPage = event.pageSize;
@@ -724,74 +870,9 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
       },
     });
   }
-  
 
-  //Selector de todas las filas
- /*  selectAll(event: MatCheckboxChange) {
-    this.allPagos.forEach(row => {
-      // Solo seleccionar las que tienen retención
-      if (this.noTieneRetencion(row)) {
-        return;
-      }
-      
-      const rowId = this.getRowId(row);
-      
-      if (event.checked) {
-        // Convertir a números y asegurar valores válidos
-        const saldo = Number(row.saldo) || 0;
-        const saldod = Number(row.saldod) || 0;
-        const difc = Number(row.difc) || 0;
-        const ppago = Number(row.ppago) || 0;
-        const montoInicial = saldo + difc -ppago;
-        const montoInicialD = saldod;
 
-        this.selectedRowsMap[rowId] = {
-          selected: true,
-          data: {
-            tipo_doc: row.tipo_doc,
-            numero: row.numero,
-            emision: row.emision,
-            entregado: row.entregado,
-            vence: row.vence,
-            dias: row.dias,
-            monto: row.monto,
-            impuesto: row.impuesto,
-            reteiva: row.reteiva,
-            saldo: row.saldo || 0,
-            ppago: row.ppago || 0,
-            difc: row.difc || 0,
-            cdolar: row.cdolar,
-            monto_dolar: row.monto / row.cdolar,
-            saldo_dolar: (row.saldo - (row.preabono || 0)) / row.cdolar,
-            preabono: row.preabono || 0,
-            mfactura: row.mfactura,
-            estado_retencion: row.estado_retencion,
-            disponible_para_retencion: row.disponible_para_retencion,
-            puede_seleccionar: row.puede_seleccionar,
-            nrocomp_aprobado: row.nrocomp_aprobado,
-            nrocomp_proceso: row.nrocomp_proceso
-          },
-          montoAPagar: montoInicial,
-          montoAPagarD: montoInicialD,
-          montoTotalSeleccionado: montoInicial,
-          montoTotalSeleccionadoD: montoInicialD,
-        };
-      } else {
-        if (this.selectedRowsMap[rowId]) {
-          this.selectedRowsMap[rowId].selected = false;
-        }
-      }
-    });
-    
-    this.updatePagedPagos();
-    this.actualizarMonto();
-  }
- */
 
-  saveSelected() {
-    const selectedRows = Object.keys(this.selectedRowsMap)
-      .filter(key => this.selectedRowsMap[key]);
-  }
 
   //Guarda al momento de seleccionar fila
   getRowId(row: any): string {
@@ -800,144 +881,117 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
 
   //CUANDO SELECCIONAMOS UNA FILA
   toggleRowSelection(row: any): void {
-    // Validar que se haya seleccionado la fecha de pago primero
-    if (!this.fechaTransferencia || !this.fechaTransferenciaTexto) {
-      // Revertir el cambio del checkbox
+    if (!this.clienteData || Object.keys(this.clienteData).length === 0) {
+      row.selected = !row.selected;
+      Swal.fire('Atención', 'Espere a que se carguen los datos del cliente antes de seleccionar facturas.', 'info');
+      return;
+    }
+
+    // El flujo BBVA asigna la fecha internamente (hoy); el flujo manual exige
+    // que el cliente seleccione la fecha antes de las facturas.
+    if (!this.esPagoBBVA && (!this.fechaTransferencia || !this.fechaTransferenciaTexto)) {
       row.selected = !row.selected;
       Swal.fire('Atención', 'Debe seleccionar la fecha del pago antes de seleccionar facturas', 'warning');
       return;
     }
 
-    // Validar si tiene retención cargada
     if (this.noTieneRetencion(row)) {
       this.mostrarAlertaSinRetencion(row);
-      // Revertir el cambio del checkbox
       row.selected = !row.selected;
       return;
     }
+
     const rowId = this.getRowId(row);
-    //console.log('desde el toggle '+this.saldoDisponible)
-
-    if(this.montoPagado>0){
-      if(this.metodoPagoSeleccionado=='VES'){
-        if (this.saldoDisponible <= 0 && !this.selectedRowsMap[rowId]?.selected) {
-          Swal.fire('Atención', 'No hay saldo disponible para agregar más facturas', 'warning');
-          return;
-        }
-      }else{
-        if (this.saldoDisponibled <= 0 && !this.selectedRowsMap[rowId]?.selected) {
-          Swal.fire('Atención', 'No hay saldo disponible para agregar más facturas', 'warning');
-          return;
-        }
-      }
-
-    }
-
     if (!this.selectedRowsMap[rowId]) {
-      const aplicarDifc = this.metodoPagoSeleccionado !== '$' && !this.ndpendiActivo;
-      const saldo = Number(row.saldo) || 0;
-      const ppago = Number(row.ppago) || 0;
-      const difc = aplicarDifc ? (Number(row.difc) || 0) : 0;
-      const montoMaximo = parseFloat((saldo + difc - ppago).toFixed(2));
-      
-        this.selectedRowsMap[rowId] = {
-          selected: false,
-          data: {
-              tipo_doc: row.tipo_doc,
-              numero: row.numero,
-              sucursal: row.sucursal || '',
-              sucursal_cod: row.sucursal_cod || '',
-              codigo: row.codigo || '',
-              emision: row.emision,
-            entregado: row.entregado,
-            vence: row.vence,
-            dias: row.dias,
-            monto: row.monto,
-            impuesto: row.impuesto,
-            reteiva: row.reteiva,
-            saldo: row.saldo || 0,
-            ppago: row.ppago || 0,
-            difc: row.difc || 0,
-            cdolar: row.cdolar,
-            montod: row.montod || 0,
-            saldod: row.saldod || 0,
-            monto_dolar: (row.codigo === 'DFCAC' || !(row.cdolar > 0)) ? (Number(row.montod) || 0) : (row.monto / row.cdolar),
-            saldo_dolar: (row.codigo === 'DFCAC' || !(row.cdolar > 0)) ? (Number(row.saldod) || 0) : ((row.saldo - (row.preabono || 0)) / row.cdolar),
-            preabono: row.preabono || 0,
-            mfactura: row.mfactura,
-            estado_retencion: row.estado_retencion,
-            disponible_para_retencion: row.disponible_para_retencion,
-            puede_seleccionar: row.puede_seleccionar,
-            nrocomp_aprobado: row.nrocomp_aprobado,
-            nrocomp_proceso: row.nrocomp_proceso
-          },
+      this.selectedRowsMap[rowId] = {
+        selected: false,
+        data: this.mapearFacturaData(row),
         montoAPagar: 0,
         montoAPagarD: 0,
-        montoTotalSeleccionado: 0,
-        montoTotalSeleccionadoD: 0
       };
     }
-  
+
     const factura = this.selectedRowsMap[rowId];
-    
-    if (!factura.selected) {
-      const aplicarDifc = this.metodoPagoSeleccionado !== '$' && !this.ndpendiActivo;
-      const saldo = Number(factura.data.saldo) || 0;
-      const saldod = Number(factura.data.saldo_dolar) || 0;
-      const ppago = Number(factura.data.ppago) || 0;
-      const difc = aplicarDifc ? (Number(factura.data.difc) || 0) : 0;
-      const montoMaximo = parseFloat((saldo + difc - ppago).toFixed(2));
-      const montoMaximoD = parseFloat((saldod).toFixed(2));
+    factura.selected = !factura.selected;
 
-      const montoAPagar = parseFloat((Math.min(montoMaximo, this.saldoDisponible)).toFixed(2));
-      const montoAPagarD = parseFloat((Math.min(montoMaximoD, this.saldoDisponibled)).toFixed(2));
-      
-      factura.selected = true;
-      factura.montoAPagar = montoAPagar;
-      factura.montoAPagarD = montoAPagarD;
-      factura.montoTotalSeleccionado = montoMaximo;
-      factura.montoTotalSeleccionadoD = montoMaximoD;
-      this.saldoDisponible = parseFloat((this.saldoDisponible - montoAPagar).toFixed(2));
-      this.saldoDisponibled = parseFloat((this.saldoDisponibled - montoAPagarD).toFixed(2));
+    if (factura.selected) {
+      // El monto se asigna automáticamente al distribuir el monto global.
+      factura.montoAPagar = 0;
+      factura.montoAPagarD = 0;
     } else {
-      this.saldoDisponible = parseFloat((this.saldoDisponible + Number(factura.montoAPagar || 0)).toFixed(2));
-      this.saldoDisponibled = parseFloat((this.saldoDisponibled + Number(factura.montoAPagarD || 0)).toFixed(2));
-
-      factura.selected = false;
       factura.montoAPagar = 0;
       factura.montoAPagarD = 0;
     }
 
-    
     this.updatePagedPagos();
-    //this.actualizarFacturasACancelar();
-    this.actualizarMonto();
+    const clavesSeleccionadas = this.getSelectedKeys();
+    if (clavesSeleccionadas.length === 0) {
+      this.montoPagado = null;
+      this.montoPagadoManual = false;
+      this.actualizarMonto();
+      return;
+    }
+    if (!this.montoPagadoManual) {
+      // Sin monto manual, se propone el total completo de lo seleccionado.
+      this.montoPagado = this.getTotalSeleccionado();
+    }
+    this.distribuirMontoEntreFacturas();
+  }
+
+  /** Copia los campos de la fila que necesita el flujo de pago. */
+  private mapearFacturaData(row: any): FacturaSeleccionada['data'] {
+    return {
+      tipo_doc: row.tipo_doc,
+      numero: row.numero,
+      sucursal: row.sucursal || '',
+      sucursal_cod: row.sucursal_cod || '',
+      codigo: row.codigo || '',
+      emision: row.emision,
+      entregado: row.entregado,
+      vence: row.vence,
+      dias: row.dias,
+      monto: row.monto,
+      impuesto: row.impuesto,
+      reteiva: row.reteiva,
+      saldo: row.saldo || 0,
+      ppago: row.ppago || 0,
+      difc: row.difc || 0,
+      cdolar: row.cdolar,
+      montod: row.montod || 0,
+      saldod: row.saldod || 0,
+      monto_dolar: (row.codigo === 'DFCAC' || !(row.cdolar > 0))
+        ? (Number(row.montod) || 0)
+        : (row.monto / row.cdolar),
+      saldo_dolar: (row.codigo === 'DFCAC' || !(row.cdolar > 0))
+        ? (Number(row.saldod) || 0)
+        : ((row.saldo - (row.preabono || 0)) / row.cdolar),
+      preabono: row.preabono || 0,
+      mfactura: row.mfactura,
+      estado_retencion: row.estado_retencion,
+      disponible_para_retencion: row.disponible_para_retencion,
+      puede_seleccionar: row.puede_seleccionar,
+      nrocomp_aprobado: row.nrocomp_aprobado,
+      nrocomp_proceso: row.nrocomp_proceso,
+    };
   }
 
   // Verifica si la factura está pagada completamente
   isFacturaPagadaCompleta(key: string): boolean {
-    const aplicarDifc = this.metodoPagoSeleccionado !== '$' && !this.ndpendiActivo;
-
     const factura = this.selectedRowsMap[key];
-    const saldo = Number(factura.data.saldo) || 0;
-    const difc = aplicarDifc ? (Number(factura.data.difc) || 0) : 0;
-    const ppago = Number(factura.data.ppago) || 0;
-    const totalFactura = saldo + difc-ppago;
+    if (!factura) return false;
+
+    const totalFactura = this.getMontoTotalFactura(key);
     const montoAPagar = Number(factura.montoAPagar) || 0;
-    
     return montoAPagar >= totalFactura - 0.01; // Margen de 0.01 por redondeo
   }
 
   // Calcula el porcentaje pagado de la factura
   getPorcentajePagado(key: string): number {
-    const aplicarDifc = this.metodoPagoSeleccionado !== '$' && !this.ndpendiActivo;
     const factura = this.selectedRowsMap[key];
-    const saldo = Number(factura.data.saldo) || 0;
-    const difc = aplicarDifc ? (Number(factura.data.difc) || 0) : 0;
-    const ppago = Number(factura.data.ppago) || 0;
-    const totalFactura = saldo + difc-ppago;
+    if (!factura) return 0;
+
+    const totalFactura = this.getMontoTotalFactura(key);
     const montoAPagar = Number(factura.montoAPagar) || 0;
-    
     if (totalFactura <= 0) return 100;
     return Math.min(100, Math.round((montoAPagar / totalFactura) * 100));
   }
@@ -945,31 +999,174 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
     getSelectedKeys(): string[] {
       return Object.keys(this.selectedRowsMap).filter(key => this.selectedRowsMap[key].selected);
     }
-    
-    // Validar el monto de una factura específica
-    /* validarMontoFactura(key: string): void {
-      const aplicarDifc = this.metodoPagoSeleccionado !== '$';
-      const factura = this.selectedRowsMap[key];
-      const difc = aplicarDifc ? (Number(factura.data.difc) || 0) : 0;
 
-      const maxMonto = factura.data.saldo + difc - factura.data.ppago;
-      factura.montoAPagar = parseFloat(factura.montoAPagar.toFixed(2));
-      if (factura.montoAPagar! > maxMonto) {
-        factura.montoAPagar = maxMonto;
+    /** Total pendiente de las facturas seleccionadas (sin distribuir). */
+    getTotalSeleccionado(): number {
+      return this.redondear(
+        this.getSelectedKeys().reduce(
+          (total, key) => total + this.getMontoTotalFactura(key),
+          0
+        )
+      );
+    }
+
+    trackByKey(_index: number, key: string): string {
+      return key;
+    }
+
+    trackByPreview(_index: number, factura: PagoFacturaPreview): string {
+      return factura.key;
+    }
+
+    /** Redondeo contable a 2 decimales. */
+    private redondear(valor: number): number {
+      return Math.round((Number(valor) || 0) * 100) / 100;
+    }
+
+    /**
+     * Único cálculo del monto neto de una factura:
+     * saldo + diferencia cambiaria (solo si NO es ndpendi) - pronto pago.
+     *
+     * Este valor es el que el cliente paga y el que se envía como montoAPagar.
+     */
+    private calcularNetoFactura(data: FacturaSeleccionada['data']): number {
+      const saldo = Number(data.saldo) || 0;
+      // ndpendi='S' no aplica pronto pago ni diferencia cambiaria.
+      const ppago = this.ndpendiActivo ? 0 : (Number(data.ppago) || 0);
+      const difc = this.ndpendiActivo ? 0 : (Number(data.difc) || 0);
+      // El cliente agente de retención paga el saldo menos el IVA retenido.
+      // Si la retención ya está en proceso, el API ya la descontó del saldo
+      // y reteiva viene en 0, así que no se descuenta dos veces.
+      const reteiva = this.clienteData?.tiva === 'E' ? (Number(data.reteiva) || 0) : 0;
+      return this.redondear(Math.max(0, saldo + difc - ppago - reteiva));
+    }
+
+    /** Retención de IVA que se descuenta del monto a pagar. */
+    private calcularReteivaFactura(data: FacturaSeleccionada['data']): number {
+      return this.clienteData?.tiva === 'E' ? this.redondear(Number(data.reteiva) || 0) : 0;
+    }
+
+    /** Vista previa exacta de una factura seleccionada. */
+    private crearPreviewFactura(key: string): PagoFacturaPreview {
+      const item = this.selectedRowsMap[key];
+      const data = item.data;
+      const saldo = this.redondear(Number(data.saldo) || 0);
+      const ppagoVisual = this.redondear(Number(data.ppago) || 0);
+      const difcVisual = this.redondear(Number(data.difc) || 0);
+      const reteiva = this.calcularReteivaFactura(data);
+
+      const aplicaPpago = !this.ndpendiActivo;
+      const aplicaDifc = !this.ndpendiActivo;
+      const ppago = aplicaPpago ? ppagoVisual : 0;
+      const difc = aplicaDifc ? difcVisual : 0;
+      const montoAPagar = this.redondear(item.montoAPagar);
+
+      return {
+        key,
+        tipo_doc: data.tipo_doc,
+        numero: data.numero,
+        saldo,
+        ppago,
+        ppagoVisual,
+        aplicaPpago,
+        difc,
+        difcVisual,
+        aplicaDifc,
+        reteiva,
+        montoAPagar,
+        // La API actual recibe 'abono' (bruto) y resta ppago. Se envía también
+        // montoAPagar para que el backend nuevo use el neto directamente.
+        abono: this.redondear(montoAPagar + ppago),
+      };
+    }
+
+    /** Facturas con monto > 0, listas para construir el FormData del API. */
+    obtenerFacturasPayload(): PagoFacturaPayload[] {
+      return this.getSelectedKeys()
+        .map(key => this.crearPreviewFactura(key))
+        .filter(factura => factura.montoAPagar > 0)
+        .map(factura => {
+          const data = this.selectedRowsMap[factura.key].data;
+          return {
+            ...factura,
+            monto: this.redondear(Number(data.monto) || 0),
+            cdolar: Number(data.cdolar) || 1,
+            preabono: Number(data.preabono) || 0,
+          };
+        });
+    }
+
+    /** El cliente escribió el monto global; a partir de aquí se respeta ese valor. */
+    onMontoPagadoChange(): void {
+      this.montoPagadoManual = Number(this.montoPagado) > 0;
+      this.distribuirMontoEntreFacturas();
+    }
+
+    /**
+     * Distribuye el monto global entre las facturas seleccionadas, en el orden
+     * en que fueron marcadas. Cada factura recibe como máximo su neto.
+     * Se trabaja en centavos para que la suma no se desvíe por redondeo.
+     */
+    distribuirMontoEntreFacturas(): void {
+      const claves = this.getSelectedKeys();
+      if (claves.length === 0) {
+        this.actualizarMonto();
+        this.actualizarFacturasACancelar();
+        return;
+      }
+
+      const maximosCents = claves.map(key =>
+        Math.round(this.getMontoTotalFactura(key) * 100)
+      );
+      const totalCents = maximosCents.reduce((total, valor) => total + valor, 0);
+
+      if (totalCents <= 0) {
+        claves.forEach(key => {
+          this.selectedRowsMap[key].montoAPagar = 0;
+          this.selectedRowsMap[key].montoAPagarD = 0;
+        });
+        this.montoPagado = 0;
+        this.actualizarMonto();
+        this.actualizarFacturasACancelar();
+        return;
+      }
+
+      let montoCents = Math.round(Math.max(0, Number(this.montoPagado) || 0) * 100);
+
+      if (montoCents > totalCents) {
+        montoCents = totalCents;
+        this.montoPagado = totalCents / 100;
         Swal.fire({
           title: 'Atención',
-          text: `No puede pagar más de ${maxMonto.toFixed(2)} por esta factura`,
+          text: `El monto a pagar no puede superar el total seleccionado (${this.formatearMonto(totalCents / 100)} Bs).`,
           icon: 'warning',
           confirmButtonText: 'Entendido'
         });
       }
-      
-      if (factura.montoAPagar! <= 0) {
-        factura.montoAPagar = 0.01;
+
+      let restanteCents = montoCents;
+      claves.forEach((key, index) => {
+        const asignadoCents = Math.min(maximosCents[index], restanteCents);
+        const factura = this.selectedRowsMap[key];
+        factura.montoAPagar = asignadoCents / 100;
+        factura.montoAPagarD = 0;
+        restanteCents -= asignadoCents;
+      });
+
+      // Si por redondeo sobra algún centavo, se completa desde la última factura.
+      for (let i = claves.length - 1; i >= 0 && restanteCents > 0; i--) {
+        const factura = this.selectedRowsMap[claves[i]];
+        const actualCents = Math.round(factura.montoAPagar * 100);
+        const extra = Math.min(maximosCents[i] - actualCents, restanteCents);
+        if (extra > 0) {
+          factura.montoAPagar = (actualCents + extra) / 100;
+          restanteCents -= extra;
+        }
       }
-      
+
       this.actualizarMonto();
-    } */
+      this.actualizarFacturasACancelar();
+    }
 
   //CAMBIA DE PAGINA
   updatePagedPagos() {
@@ -990,11 +1187,11 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
   toggleShowSelectedOnly(event: MatCheckboxChange) {
     this.isLoading = true;
     this.showSelectedOnly = event.checked;
-    
+
     if (this.showSelectedOnly) {
       this.currentPage = 1;
     }
-    
+
     this.updatePagedPagos();
     this.isLoading = false;
   }
@@ -1020,7 +1217,7 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
         };
       });
     }
-    
+
     this.updateSelectedCount();
     this.actualizarFacturasACancelar();
     this.actualizarMonto();
@@ -1035,7 +1232,10 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
   // Actualizar el campo de texto aquí
   actualizarFacturasACancelar() {
     const clavesSeleccionadas = Object.keys(this.selectedRowsMap)
-      .filter(key => this.selectedRowsMap[key]?.selected);
+      .filter(key => {
+        const factura = this.selectedRowsMap[key];
+        return factura?.selected && (Number(factura.montoAPagar) || 0) > 0;
+      });
 
     // Valor real: se conserva con 7/9 para la gestión interna y el envío al API.
     const facturas = clavesSeleccionadas.map(key => key.replace('-', ''));
@@ -1048,26 +1248,6 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
     });
     this.facturasACancelarVisual = 'PAGA: ' + facturasVisuales.join(', ');
   }
-  montoAPagar: number = 0;
-
-  // Este método para validar el monto
-  validarMontoAPagar() {
-    const maxMonto = this.metodoPagoSeleccionado === 'VES' ? this.montoACancelar : this.montoACancelard;
-    
-    if (this.montoAPagar > maxMonto) {
-      this.montoAPagar = maxMonto;
-      Swal.fire({
-        title: 'Atención',
-        text: `No puede cancelar más de ${maxMonto.toFixed(2)} ${this.metodoPagoSeleccionado === 'VES' ? 'Bs' : '$'}`,
-        icon: 'warning',
-        confirmButtonText: 'Entendido'
-      });
-    }
-    
-    if (this.montoAPagar <= 0) {
-      this.montoAPagar = 0.01;
-    }
-  }
 
   formatearMonto(monto: number): string {
     return monto.toLocaleString('es-VE', {
@@ -1079,7 +1259,7 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
   //FUNCION CON RICARDO
   /* formatearFechaSinZona(fecha: any): string {
     if (!fecha) return '';
-   
+
     if (fecha instanceof Date) {
 
       let anio  = fecha.getUTCFullYear();
@@ -1223,10 +1403,10 @@ allowedTypes = ['image/jpeg', 'image/png', 'application/pdf'];
 //importa el comprobante del pago
 onFileSelected(event: Event): void {
   const input = event.target as HTMLInputElement;
-  
+
   if (input.files && input.files.length > 0) {
     const file = input.files[0];
-    
+
     // Validar tipo de archivo
     if (!this.allowedTypes.includes(file.type)) {
       this.comprobanteError = 'Formato de archivo no permitido';
@@ -1234,7 +1414,7 @@ onFileSelected(event: Event): void {
       this.comprobanteNombre = '';
       return;
     }
-    
+
     // Validar tamaño
     if (file.size > this.maxFileSize) {
       this.comprobanteError = 'El archivo excede el tamaño máximo de 5MB';
@@ -1242,7 +1422,7 @@ onFileSelected(event: Event): void {
       this.comprobanteNombre = '';
       return;
     }
-    
+
     // Si pasa las validaciones
     this.comprobanteError = '';
     this.comprobanteFile = file;
@@ -1252,63 +1432,48 @@ onFileSelected(event: Event): void {
 
   //ENVIA PAGO
   async enviapago() {
-    this.isLoading = true; 
+    if (this.esPagoBBVA) {
+      // El pago en línea se procesa con el botón del banco, no con este flujo.
+      await this.generarBotonBBVA();
+      return;
+    }
+
+    this.isLoading = true;
     const codCli = this.codCliActivo || this.authService.getCodCli();
-  
+
     // Validar datos obligatorios
     if (!this.numeroReferencia || !this.montoACancelar || !this.cuentaSeleccionada || !this.fechaTransferencia || !this.metodoPagoSeleccionado) {
       Swal.fire('Error', 'Por favor complete todos los campos obligatorios', 'error');
       this.isLoading = false;
       return;
     }
-    //const saldoReal = this.saldoDisponible;
-    const saldoReal = parseFloat(this.saldoDisponible.toFixed(6));
 
-    if (saldoReal > 0 && saldoReal<this.montoPagado ) {
-      //console.log('Saldo real: '+saldoReal);
-      //console.log('Monto pagado: '+this.montoPagado);
-      Swal.fire('Error', 'Saldo debe aplicarse por completo.', 'error');
-      this.isLoading = false;
-      return;
-    }
-  
-  
     // Validar archivo (obligatorio, la API también lo exige)
     if (!this.archivoComprobante) {
       Swal.fire('Error', 'Debe adjuntar el comprobante de pago', 'error');
       this.isLoading = false;
       return;
     }
-  
-    // Obtener facturas seleccionadas
-    const facturasSeleccionadas = Object.keys(this.selectedRowsMap)
-      .filter(key => this.selectedRowsMap[key]?.selected)
-      .map(key => {
-        const facturaData = this.selectedRowsMap[key].data;
-        const montoAPagar = this.selectedRowsMap[key].montoAPagar ?? (facturaData.saldo + facturaData.difc);
-        
-        return {
-          ...facturaData,
-          montoAPagar: montoAPagar
-        };
-      });
-  
+
+    // Facturas con monto > 0. El cálculo ya viene centralizado.
+    const facturasSeleccionadas = this.obtenerFacturasPayload();
+
     if (facturasSeleccionadas.length === 0) {
-      Swal.fire('Error', 'Debe seleccionar al menos una factura', 'error');
+      Swal.fire('Error', 'Debe seleccionar al menos una factura con monto a pagar', 'error');
       this.isLoading = false;
       return;
     }
-  
+
     // Mostrar confirmación
     const confirmResult = await this.mostrarConfirmacionPago(facturasSeleccionadas);
     if (!confirmResult.isConfirmed) {
       this.isLoading = false;
       return;
     }
-  
+
     // Registrar el pago (el comprobante viaja en la misma petición)
     const resultadoPago = await this.registrarPago(facturasSeleccionadas, codCli);
-    
+
     if (resultadoPago?.success) {
       // El comprobante ya se envió junto con el pago
       this.resetearCampos();
@@ -1316,22 +1481,22 @@ onFileSelected(event: Event): void {
 
     this.isLoading = false;
   }
-  
+
   // Función para mostrar la confirmación del pago
-  private async mostrarConfirmacionPago(facturasSeleccionadas: any[]): Promise<any> {
+  private async mostrarConfirmacionPago(facturasSeleccionadas: PagoFacturaPayload[]): Promise<any> {
     // 1. Definimos el símbolo explícitamente según tu lógica
     const simboloMoneda = this.metodoPagoSeleccionado === 'VES' ? 'Bs ' : '$ ';
-    
+
     // 2. Usamos montoACancelar (que es el que usas en el resto del componente)
-    // Forzamos el formato 'es-VE' para asegurar que el separador de miles sea punto y decimal coma, 
+    // Forzamos el formato 'es-VE' para asegurar que el separador de miles sea punto y decimal coma,
     // o 'en-US' si prefieres lo contrario, pero FIJO para todos los navegadores.
     const totalFormateado = simboloMoneda + this.montoACancelar.toLocaleString('es-VE', {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2
     });
-    
+
     const detallesFacturas = facturasSeleccionadas.map(f => {
-      // CORRECCIÓN ERROR UNDEFINED: Usamos montoAPagar que es el nombre 
+      // CORRECCIÓN ERROR UNDEFINED: Usamos montoAPagar que es el nombre
       // que asignaste en el método enviapago
       const montoIndividual = f.montoAPagar || 0;
       const montoFormateado = simboloMoneda + montoIndividual.toLocaleString('es-VE', {
@@ -1369,93 +1534,9 @@ onFileSelected(event: Event): void {
       cancelButtonColor: '#d33'
     });
   }
-  
+
   // Función para registrar el pago (sin el archivo)
-  /*private async registrarPago(facturasSeleccionadas: any[], codCli: string | null): Promise<any> {
-    const formData = new FormData();
-    const token = this.authService.getToken();
-  
-    // Datos generales del pago
-    formData.append('codCli', codCli ?? '');
-    formData.append('descripcion', this.facturasACancelar);
-    formData.append('referencia', this.numeroReferencia);
-    formData.append('monto', this.montoACancelar.toString());
-    formData.append('montod', this.montoACancelard.toString());
-
-    
-    // Datos del banco si existe cuenta seleccionada
-    if (this.cuentaSeleccionada) {
-      formData.append('codigo_banco', this.cuentaSeleccionada.codbanc);
-      formData.append('banco', this.cuentaSeleccionada.banco);
-      formData.append('cuenta', this.cuentaSeleccionada.numcuent);
-    }
-  
-    // Tipo de pago y moneda
-    //formData.append('fbanco', this.fechaTransferencia);
-    if (this.fechaTransferencia) {
-      // Creamos una fecha local para evitar problemas de zona horaria
-      const d = new Date(this.fechaTransferencia);
-      const anio = d.getFullYear();
-      const mes = ('0' + (d.getMonth() + 1)).slice(-2);
-      const dia = ('0' + d.getDate()).slice(-2);
-      
-      const fechaParaEnviar = `${anio}${mes}${dia}`; // Resultado: "20260317"
-      formData.append('fbanco', fechaParaEnviar);
-    }
-    //formData.append('fbanco', this.fechaTransferencia.replace(/-/g, ''));
-    formData.append('tipo_pago', this.tipoPagoSeleccionado);
-    formData.append('moneda', this.metodoPagoSeleccionado);
-    // Agregar el detalle de cada factura
-    facturasSeleccionadas.forEach((factura, index) => {
-      formData.append(`facturas[${index}][tipo_doc]`, factura.tipo_doc);
-      formData.append(`facturas[${index}][numero]`, factura.numero);
-      formData.append(`facturas[${index}][monto]`, factura.monto.toString());
-      //formData.append(`facturas[${index}][abono]`, factura.montoAPagar.toString());
-      formData.append(`facturas[${index}][abono]`, (factura.saldo + (this.ndpendiActivo ? 0 : (factura.difc || 0))));
-    formData.append(`facturas[${index}][ppago]`, factura.ppago?.toString() || '0');
-    formData.append(`facturas[${index}][difc]`, factura.difc?.toString() || '0');
-      formData.append(`facturas[${index}][cdolar]`, factura.cdolar?.toString() || '1');
-      formData.append(`facturas[${index}][preabono]`, factura.preabono?.toString() || '0');
-    });
-
-    const headers = new HttpHeaders({
-      'X-Auth-Token': `${token}`
-    });
-    
-    try {
-      Swal.showLoading();
-      const response: any = await this.http.post(`${API_URLINTER}portalcli/enviapago`, formData, { headers }).toPromise();
-      
-      if (response?.status) {
-        const resumenPago = `
-          <p>${response.mensaje}</p>
-          <div class="mt-3 text-left">
-            <p><strong>Referencia:</strong> ${this.numeroReferencia}</p>
-            <p><strong>Total pagado:</strong> ${this.metodoPagoSeleccionado === 'VES' ? 'Bs ' : '$ '}${this.montoAPagar.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",")}</p>
-          </div>
-        `;
-        
-        Swal.fire({
-          title: 'Pago registrado',
-          html: resumenPago,
-          icon: 'success'
-        });
-        this.pagedPagos=[];
-        //this.fetchPagos();
-        
-        return { success: true, idPago: response.idPago };
-      } else {
-        Swal.fire('Error', response?.mensaje || 'Ocurrió un error al procesar el pago', 'error');
-        return { success: false };
-      }
-    } catch (error) {
-      console.error('Error de la API:', error);
-      Swal.fire('Error', 'Ocurrió un error al enviar el pago', 'error');
-      return { success: false };
-    }
-  }*/
-
-    private async registrarPago(facturasSeleccionadas: any[], codCli: string | null): Promise<any> {
+    private async registrarPago(facturasSeleccionadas: PagoFacturaPayload[], codCli: string | null): Promise<any> {
   const formData = new FormData();
   const token = this.authService.getToken();
 
@@ -1463,8 +1544,8 @@ onFileSelected(event: Event): void {
   formData.append('codCli', codCli ?? '');
   formData.append('descripcion', this.facturasACancelar);
   formData.append('referencia', this.numeroReferencia);
-  formData.append('monto', this.montoACancelar.toString());
-  formData.append('montod', this.montoACancelard.toString());
+  formData.append('monto', this.montoACancelar.toFixed(2));
+  formData.append('montod', this.montoACancelard.toFixed(2));
 
   // Datos del banco si existe cuenta seleccionada
   if (this.cuentaSeleccionada) {
@@ -1475,35 +1556,35 @@ onFileSelected(event: Event): void {
 
   // Tipo de pago y moneda
   if (this.fechaTransferencia) {
-    // Usar la fecha capturada del datepicker (día visible), sin reprocesar zonas horarias
     formData.append('fbanco', this.fechaTransferenciaTexto);
   }
 
   formData.append('tipo_pago', this.tipoPagoSeleccionado);
   formData.append('moneda', this.metodoPagoSeleccionado);
-  
-  // Agregar el detalle de cada factura
-  facturasSeleccionadas.forEach((factura, index) => {
-    const saldoF = Number(factura.saldo) || 0;
-    const difcF = Number(factura.difc) || 0;
-    const ppagoF = Number(factura.ppago) || 0;
-    const cdolarF = Number(factura.cdolar) || 0;
-    const preabonoF = Number(factura.preabono) || 0;
 
+  // Detalle de cada factura. Se envían dos vistas del mismo monto:
+  // - montoAPagar: neto final (contrato nuevo del ERP).
+  // - abono: bruto legado que la API actual usa para restar ppago.
+  facturasSeleccionadas.forEach((factura, index) => {
     formData.append(`facturas[${index}][tipo_doc]`, factura.tipo_doc);
     formData.append(`facturas[${index}][numero]`, factura.numero);
-    formData.append(`facturas[${index}][monto]`, (Number(factura.monto) || 0).toString());
-    formData.append(`facturas[${index}][abono]`, (saldoF + difcF).toFixed(2));
-    formData.append(`facturas[${index}][ppago]`, ppagoF.toFixed(2));
-    formData.append(`facturas[${index}][difc]`, difcF.toFixed(2));
-    formData.append(`facturas[${index}][cdolar]`, cdolarF.toString());
-    formData.append(`facturas[${index}][preabono]`, preabonoF.toString());
+    formData.append(`facturas[${index}][monto]`, factura.monto.toFixed(2));
+    formData.append(`facturas[${index}][montoAPagar]`, factura.montoAPagar.toFixed(2));
+    formData.append(`facturas[${index}][abono]`, factura.abono.toFixed(2));
+    formData.append(`facturas[${index}][ppago]`, factura.ppago.toFixed(2));
+    // Con indexación pendiente (ndpendi='S') el backend maneja la diferencia
+    // cambiaria; el frontend no debe imponerla.
+    if (!this.ndpendiActivo) {
+      formData.append(`facturas[${index}][difc]`, factura.difc.toFixed(2));
+    }
+    formData.append(`facturas[${index}][cdolar]`, factura.cdolar.toString());
+    formData.append(`facturas[${index}][preabono]`, factura.preabono.toString());
   });
 
   const headers = new HttpHeaders({
     'X-Auth-Token': `${token}`
   });
-  
+
   try {
     // ==========================================
     // NUEVA VALIDACIÓN: Revisar gestión interna
@@ -1517,7 +1598,7 @@ onFileSelected(event: Event): void {
       showConfirmButton: false,
       didOpen: () => Swal.showLoading()
     });
-    
+
     // Cambia 'portalcli/revisagestion' por la ruta real que le des en tus rutas de CodeIgniter
     const checkGestion: any = await this.http.post(`${API_URLINTER}portalcli/revisagestion`, formData, { headers }).toPromise();
 
@@ -1525,7 +1606,7 @@ onFileSelected(event: Event): void {
       let detalleFacturas = '';
       // Validamos con .data que es donde viaja la lista de facturas retenidas
       if (checkGestion.data && checkGestion.data.length > 0) {
-        detalleFacturas = '<br><small class="text-danger">Facturas afectadas: ' + 
+        detalleFacturas = '<br><small class="text-danger">Facturas afectadas: ' +
           checkGestion.data.map((f: any) => `${f.tipo_doc}-${formatearNumeroFacturaVisual(f.numero)}`).join(', ') +
           '</small>';
       }
@@ -1549,17 +1630,17 @@ onFileSelected(event: Event): void {
     // Si pasa la validación, procedemos a registrar el pago normalmente
     // Nota: El loading se mantiene abierto o se refresca implícitamente aquí
     const response: any = await this.http.post(`${API_URLINTER}portalcli/enviapago`, formData, { headers }).toPromise();
-    
+
     if (response?.status) {
       Swal.close();
       const resumenPago = `
         <p>${response.mensaje}</p>
         <div class="mt-3 text-left">
           <p><strong>Referencia:</strong> ${this.numeroReferencia}</p>
-          <p><strong>Total pagado:</strong> ${this.metodoPagoSeleccionado === 'VES' ? 'Bs ' : '$ '}${this.montoAPagar.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",")}</p>
+          <p><strong>Total pagado:</strong> ${this.metodoPagoSeleccionado === 'VES' ? 'Bs ' : '$ '}${this.montoACancelar.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",")}</p>
         </div>
       `;
-      
+
       Swal.fire({
         title: 'Pago registrado',
         html: resumenPago,
@@ -1571,7 +1652,7 @@ onFileSelected(event: Event): void {
       if (response.comprobante_guardado === false && this.archivoComprobante) {
         await this.enviarComprobante(response.idPago);
       }
-      
+
       return { success: true, idPago: response.idPago };
     } else {
       Swal.close();
@@ -1586,12 +1667,533 @@ onFileSelected(event: Event): void {
   }
 }
 
-  
+// ==================== PAGO EN LÍNEA BBVA PROVINCIAL ====================
+
+/**
+ * El pago en línea no muestra fecha al cliente, pero el listado de facturas
+ * y el cálculo de días/diferencia cambiaria usan la fecha del día.
+ */
+private asegurarFechaBBVA(): void {
+  const hoy = new Date();
+  this.fechaTransferencia = hoy;
+  this.fechaTransferenciaTexto = this.formatearFechaSinZona(hoy);
+  this.fechaAnterior = hoy;
+}
+
+/** Facturas seleccionadas con monto a pagar mayor a cero. */
+private obtenerFacturasBBVA(): BBVAFacturaPayload[] {
+  return this.obtenerFacturasPayload().map(factura => ({
+    tipo_doc: factura.tipo_doc,
+    numero: factura.numero,
+    montoAPagar: factura.montoAPagar,
+  }));
+}
+
+/** Genera la orden en el ERP y dibuja el botón del banco. */
+async generarBotonBBVA(): Promise<void> {
+  if (!this.bbvaHabilitado || !this.esPagoBBVA) {
+    return;
+  }
+
+  const facturas = this.obtenerFacturasBBVA();
+  if (facturas.length === 0) {
+    Swal.fire(
+      'Atención',
+      'Seleccione al menos una factura e indique un monto a pagar mayor a cero.',
+      'warning'
+    );
+    return;
+  }
+
+  const total = parseFloat(
+    facturas.reduce((suma, factura) => suma + factura.montoAPagar, 0).toFixed(2)
+  );
+  if (total <= 0) {
+    Swal.fire('Atención', 'El monto total a pagar debe ser mayor a cero.', 'warning');
+    return;
+  }
+
+  const codCli = this.codCliActivo || this.authService.getCodCli();
+  if (!codCli) {
+    Swal.fire('Error', 'No se pudo identificar el cliente. Inicie sesión nuevamente.', 'error');
+    return;
+  }
+
+  this.cancelarPollingBBVA();
+  this.resetEstadoBBVA();
+  const generacionId = this.bbvaGeneracionId;
+  this.bbvaGenerando = true;
+  this.bbvaComprobante = null;
+  this.bbvaMonto = 0;
+
+  try {
+    const response = await firstValueFrom(
+      this.bbvaProvincialService.crearBoton(codCli, facturas)
+    );
+
+    if (!response?.status || !response.params || !response.comprobante) {
+      throw new Error(
+        response?.mensaje || 'El ERP no devolvió los datos para generar el botón de pago.'
+      );
+    }
+
+    if (generacionId !== this.bbvaGeneracionId) {
+      // El usuario cambió de método mientras se creaba la orden. Se guarda el
+      // comprobante para que pueda verificarlo al volver a BBVA.
+      this.guardarComprobanteBBVA(response.comprobante, codCli);
+      return;
+    }
+
+    this.bbvaComprobante = response.comprobante;
+    this.bbvaComprobanteCliente = codCli;
+    this.bbvaMonto = Number(response.monto ?? total);
+    this.guardarComprobanteBBVA(response.comprobante, codCli);
+
+    // El formulario oculto se crea antes de mostrar el botón para que el
+    // primer clic siempre encuentre los datos listos.
+    if (!this.bbvaProvincialService.bbvaUsarMock) {
+      this.dibujarBotonBBVA(response.params);
+    }
+
+    this.bbvaBotonListo = true;
+    await this.esperarRenderizado();
+
+    if (this.bbvaProvincialService.bbvaUsarMock) {
+      // En modo simulación no se envían datos falsos al banco.
+      this.dibujarBotonSimulado();
+      this.bbvaEstado = 'GE';
+      this.bbvaMensaje =
+        'Modo simulación activo: no se llama a la pasarela del banco. ' +
+        'Use el botón de prueba para consultar el estado.';
+      return;
+    }
+
+    this.bbvaEstado = 'GE';
+    this.bbvaMensaje = 'Botón generado. Complete el pago en la pasarela del banco.';
+    this.iniciarPollingBBVA();
+  } catch (error) {
+    if (generacionId !== this.bbvaGeneracionId) {
+      return;
+    }
+    this.bbvaBotonListo = false;
+    this.bbvaError = this.mensajeErrorBBVA(
+      error,
+      'No se pudo generar el botón de pago de BBVA Provincial.'
+    );
+    Swal.fire({
+      title: 'Pago en línea BBVA',
+      text: this.bbvaError,
+      icon: 'error',
+      confirmButtonText: 'Entendido',
+    });
+  } finally {
+    if (generacionId === this.bbvaGeneracionId) {
+      this.bbvaGenerando = false;
+    }
+  }
+}
+
+/** Consulta manual del estado (botón “Verificar pago”). */
+verificarPagoBBVA(): void {
+  this.consultarEstadoBBVA(true, false);
+}
+
+/**
+ * Al volver de la pasarela se recupera el comprobante guardado en
+ * localStorage y se consulta el estado automáticamente.
+ */
+private recuperarPagoBBVA(): void {
+  // El pago en línea BBVA está oculto temporalmente.
+  if (!this.bbvaHabilitado) {
+    return;
+  }
+
+  const comprobante = localStorage.getItem(this.bbvaStorageKey);
+  if (!comprobante) {
+    return;
+  }
+
+  const codCli = this.authService.getCodCli();
+  if (codCli && this.bbvaClienteRecuperado === codCli) {
+    return;
+  }
+  this.bbvaClienteRecuperado = codCli ?? '';
+
+  const comprobanteCliente = localStorage.getItem(this.bbvaStorageKeyCliente);
+  if (comprobanteCliente && codCli && comprobanteCliente !== codCli) {
+    // El comprobante pertenece a otro cliente: no se consulta ni se muestra.
+    this.resetEstadoBBVA();
+    this.bbvaComprobante = null;
+    this.bbvaMonto = 0;
+    this.bbvaComprobanteCliente = null;
+    return;
+  }
+
+  this.bbvaComprobante = comprobante;
+  this.bbvaComprobanteCliente = comprobanteCliente || codCli;
+  this.consultarEstadoBBVA(true, false);
+}
+
+private async consultarEstadoBBVA(
+  mostrarAlerta: boolean,
+  desdePolling: boolean
+): Promise<void> {
+  // El pago en línea BBVA está oculto temporalmente.
+  if (!this.bbvaHabilitado) {
+    return;
+  }
+
+  const comprobante =
+    this.bbvaComprobante || localStorage.getItem(this.bbvaStorageKey);
+
+  if (!comprobante) {
+    if (mostrarAlerta) {
+      Swal.fire('Atención', 'No hay un comprobante de pago BBVA para consultar.', 'warning');
+    }
+    return;
+  }
+
+  if (this.bbvaVerificando) {
+    return;
+  }
+
+  this.bbvaVerificando = true;
+  const consultaId = ++this.bbvaConsultaId;
+
+  try {
+    const response = await firstValueFrom(
+      this.bbvaProvincialService.consultarEstado(comprobante)
+    );
+
+    // Si el usuario cambió de método o generó otra orden, se descarta la
+    // respuesta anterior.
+    if (consultaId !== this.bbvaConsultaId) {
+      return;
+    }
+
+    if (!response?.status) {
+      this.bbvaError =
+        response?.mensaje || 'No se pudo consultar el estado del pago en el banco.';
+      if (mostrarAlerta) {
+        Swal.fire('Pago en línea BBVA', this.bbvaError, 'error');
+      }
+      return;
+    }
+
+    this.bbvaComprobante = comprobante;
+    const estado = response.estado
+      ? (String(response.estado).toUpperCase() as BBVAEstado)
+      : null;
+    this.bbvaEstado = estado;
+    this.bbvaMensaje = response.mensaje || this.mensajeEstadoBBVA(estado ?? undefined);
+    this.bbvaReferencia = response.referencia || '';
+    this.bbvaFechaPago = response.fecha_pago || '';
+    this.bbvaError = '';
+
+    if (response.monto !== undefined && response.monto !== null && Number(response.monto) > 0) {
+      this.bbvaMonto = Number(response.monto);
+    }
+
+    switch (estado) {
+      case 'PA': {
+        this.bbvaModalAbierto = false;
+        this.cancelarPollingBBVA();
+        this.bbvaIntentosConsulta = 0;
+        localStorage.removeItem(this.bbvaStorageKey);
+        localStorage.removeItem(this.bbvaStorageKeyCliente);
+
+        const montoConfirmado = this.bbvaMonto > 0
+          ? this.formatearMonto(this.bbvaMonto)
+          : this.formatearMonto(this.montoACancelar);
+        if (mostrarAlerta) {
+          Swal.fire({
+            title: 'Pago confirmado por el banco',
+            html: `
+              <p>${this.bbvaMensaje}</p>
+              <div style="text-align:left; margin-top:12px;">
+                <p class="mb-1"><strong>Comprobante:</strong> ${this.bbvaComprobante}</p>
+                ${this.bbvaReferencia ? `<p class="mb-1"><strong>Referencia:</strong> ${this.bbvaReferencia}</p>` : ''}
+                ${this.bbvaFechaPago ? `<p class="mb-1"><strong>Fecha:</strong> ${this.bbvaFechaPago}</p>` : ''}
+                <p class="mb-0"><strong>Monto:</strong> Bs ${montoConfirmado}</p>
+              </div>
+            `,
+            icon: 'success',
+            confirmButtonText: 'Entendido',
+          });
+        }
+
+        this.limpiarSeleccionFacturas();
+        this.bbvaEstado = 'PA';
+        if (!this.esPagoBBVA) {
+          this.bbvaComprobante = null;
+          this.bbvaMonto = 0;
+          this.bbvaComprobanteCliente = null;
+        }
+        if (!this.fechaTransferencia || !this.fechaTransferenciaTexto) {
+          this.asegurarFechaBBVA();
+        }
+        this.fetchPagos();
+        break;
+      }
+
+      case 'EP': {
+        this.bbvaMensaje = response.mensaje || 'Pago en proceso. Consultando al banco...';
+        if (mostrarAlerta && !desdePolling) {
+          Swal.fire({
+            title: 'Pago en proceso',
+            text: 'El banco todavía no confirma el pago. Se consultará automáticamente cada 5 segundos durante 2 minutos.',
+            icon: 'info',
+            confirmButtonText: 'Entendido',
+          });
+        }
+        if (!desdePolling) {
+          this.iniciarPollingBBVA();
+        }
+        break;
+      }
+
+      case 'RE':
+      case 'CA':
+      case 'ER':
+      case 'AN': {
+        this.cancelarPollingBBVA();
+        localStorage.removeItem(this.bbvaStorageKey);
+        localStorage.removeItem(this.bbvaStorageKeyCliente);
+        if (mostrarAlerta || desdePolling) {
+          Swal.fire({
+            title: 'Pago no completado',
+            html: `
+              <p>${this.bbvaMensaje}</p>
+              ${this.bbvaReferencia ? `<p class="mb-0"><strong>Referencia:</strong> ${this.bbvaReferencia}</p>` : ''}
+              <p class="mt-2 mb-0">Puede intentar generar un nuevo botón de pago.</p>
+            `,
+            icon: 'error',
+            confirmButtonText: 'Entendido',
+          });
+        }
+        if (!this.esPagoBBVA) {
+          this.bbvaComprobante = null;
+          this.bbvaMonto = 0;
+          this.bbvaComprobanteCliente = null;
+        }
+        break;
+      }
+
+      case 'GE':
+      default:
+        // La orden existe pero aún no se pagó: solo se muestra el estado.
+        break;
+    }
+  } catch (error) {
+    if (consultaId !== this.bbvaConsultaId) {
+      return;
+    }
+    this.bbvaError = this.mensajeErrorBBVA(
+      error,
+      'No se pudo consultar el estado del pago en el banco.'
+    );
+    if (mostrarAlerta) {
+      Swal.fire('Pago en línea BBVA', this.bbvaError, 'error');
+    }
+  } finally {
+    if (consultaId === this.bbvaConsultaId) {
+      this.bbvaVerificando = false;
+    }
+  }
+}
+
+/**
+ * Reintenta la consulta cada 5 segundos. Se detiene al confirmar/rechazar o
+ * después de 2 minutos (24 intentos).
+ */
+private iniciarPollingBBVA(): void {
+  this.cancelarPollingBBVA();
+  this.bbvaIntentosConsulta = 0;
+
+  this.bbvaPollSubscription = timer(
+    this.bbvaPollIntervaloMs,
+    this.bbvaPollIntervaloMs
+  ).subscribe(() => {
+    if (this.bbvaEstado !== 'EP' && this.bbvaEstado !== 'GE') {
+      this.cancelarPollingBBVA();
+      return;
+    }
+
+    this.bbvaIntentosConsulta++;
+    if (this.bbvaIntentosConsulta > this.bbvaPollMaxIntentos) {
+      this.cancelarPollingBBVA();
+      this.bbvaMensaje =
+        'El pago sigue en proceso. Puede verificar nuevamente en unos minutos.';
+      return;
+    }
+
+    this.consultarEstadoBBVA(false, true);
+  });
+}
+
+private cancelarPollingBBVA(): void {
+  this.bbvaPollSubscription?.unsubscribe();
+  this.bbvaPollSubscription = undefined;
+}
+
+/** Limpia el estado visual del pago BBVA (no borra el comprobante guardado). */
+private resetEstadoBBVA(): void {
+  this.bbvaConsultaId++;
+  this.bbvaGeneracionId++;
+  this.cancelarPollingBBVA();
+  this.bbvaEstado = null;
+  this.bbvaMensaje = '';
+  this.bbvaReferencia = '';
+  this.bbvaFechaPago = '';
+  this.bbvaError = '';
+  this.bbvaBotonListo = false;
+  this.bbvaModalAbierto = false;
+  this.bbvaGenerando = false;
+  this.bbvaVerificando = false;
+  this.bbvaIntentosConsulta = 0;
+
+  document.getElementById('bbvaPayForm')?.remove();
+}
+
+/** Guarda el comprobante para recuperarlo al volver de la pasarela. */
+private guardarComprobanteBBVA(comprobante: string, codCli: string): void {
+  localStorage.setItem(this.bbvaStorageKey, comprobante);
+  localStorage.setItem(this.bbvaStorageKeyCliente, codCli);
+}
+
+/**
+ * Dibuja el botón de pago sin depender de los JS del banco.
+ *
+ * El instructivo de BBVA indica que el botón recibe los parámetros
+ * parametro1..parametro5, apikey, firma y opcion. La firma HMAC se calcula en
+ * el ERP; acá solo se construye el formulario que abre la pasarela.
+ */
+private dibujarBotonBBVA(params: BBVAParametrosBoton): void {
+  // El formulario se agrega fuera del <form> principal para evitar formularios
+  // anidados (HTML no los permite). El botón del template lo dispara.
+  document.getElementById('bbvaPayForm')?.remove();
+
+  const form = document.createElement('form');
+  form.id = 'bbvaPayForm';
+  form.method = 'post';
+  form.action = params.url;
+  form.target = 'bbvaPayFrame';
+  form.rel = 'noopener noreferrer';
+  form.acceptCharset = 'UTF-8';
+  form.style.display = 'none';
+
+  const campos: Record<string, string> = {
+    parametro1: params.cedula,
+    parametro2: params.monto,
+    parametro3: params.campo,
+    parametro4: params.factura,
+    parametro5: params.descripcion,
+    apikey: params.apikey,
+    firma: params.firma,
+    opcion: String(params.opcion ?? 1),
+  };
+
+  // Algunas versiones de la pasarela usan apiKey en lugar de apikey.
+  campos['apiKey'] = params.apikey;
+
+  Object.entries(campos).forEach(([nombre, valor]) => {
+    const input = document.createElement('input');
+    input.type = 'hidden';
+    input.name = nombre;
+    input.value = valor ?? '';
+    form.appendChild(input);
+  });
+
+  document.body.appendChild(form);
+}
+
+/** Muestra la confirmación antes de salir a la pasarela del banco. */
+enviarFormularioBBVA(): void {
+  if (!document.getElementById('bbvaPayForm')) return;
+  this.bbvaModalAbierto = true;
+}
+
+/** Envía el formulario a BBVA en la misma pestaña. */
+continuarPagoBBVA(): void {
+  const form = document.getElementById('bbvaPayForm') as HTMLFormElement | null;
+  if (!form) return;
+  form.target = '_self';
+  form.submit();
+}
+
+cerrarModalBBVA(): void {
+  this.bbvaModalAbierto = false;
+}
+
+/** Botón local para pruebas cuando bbvaUsarMock está activo. */
+private dibujarBotonSimulado(): void {
+  const wrapper = document.getElementById('bbvaBotonWrapper');
+  if (!wrapper) {
+    return;
+  }
+
+  wrapper.innerHTML = '';
+  const boton = document.createElement('button');
+  boton.type = 'button';
+  boton.className = 'btn btn-primary w-100';
+  boton.innerHTML = '<i class="fas fa-university me-2"></i> Simular pago BBVA (modo prueba)';
+  boton.addEventListener('click', () => this.verificarPagoBBVA());
+  wrapper.appendChild(boton);
+}
+
+private esperarRenderizado(): Promise<void> {
+  return new Promise<void>(resolve => setTimeout(resolve, 0));
+}
+
+private mensajeEstadoBBVA(estado?: BBVAEstado): string {
+  switch (estado) {
+    case 'GE':
+      return 'Botón de pago generado. Aún no se ha completado el pago.';
+    case 'EP':
+      return 'Pago en proceso. Consultando al banco...';
+    case 'PA':
+      return 'Pago confirmado por el banco.';
+    case 'RE':
+      return 'Pago rechazado por el banco.';
+    case 'CA':
+      return 'Pago cancelado.';
+    case 'ER':
+      return 'Ocurrió un error al procesar el pago.';
+    case 'AN':
+      return 'La orden de pago fue anulada.';
+    default:
+      return 'Estado del pago no disponible.';
+  }
+}
+
+private mensajeErrorBBVA(error: unknown, fallback: string): string {
+  if (error instanceof HttpErrorResponse) {
+    const apiMessage = error.error?.mensaje || error.error?.message;
+    if (apiMessage) {
+      return apiMessage;
+    }
+    if (error.status === 0) {
+      return 'No se pudo conectar con el servidor. Verifique su conexión e intente nuevamente.';
+    }
+    if (error.status === 401 || error.status === 403) {
+      return 'La sesión no es válida o expiró. Inicie sesión nuevamente.';
+    }
+    return `${fallback} (HTTP ${error.status}).`;
+  }
+
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+
+  return fallback;
+}
+
+
 archivoComprobante: File | null = null;
 
 handleFileUpload(event: any) {
   const file = event.target.files[0];
-  
+
   // Validaciones
   if (!file) {
     this.archivoComprobante = null;
@@ -1628,11 +2230,11 @@ private async enviarComprobante(idPago: string): Promise<void> {
 
   formData.append('comprobante', this.archivoComprobante);
   formData.append('idPago', idPago);
-    
+
   const headers = new HttpHeaders({
     'X-Auth-Token': `${token}`
   });
-  
+
   try {
     const response: any = await this.http.post(`${API_URLINTER}portalcli/guardar_comprobante`, formData, { headers }).toPromise();
     if (response?.success) {
@@ -1649,118 +2251,29 @@ private async enviarComprobante(idPago: string): Promise<void> {
   }
 }
 
-//LOGICA PARA DISTRIBUIR EL MONTO TRANSFERIDO POR EL CLIENTE
+// ==================== CÁLCULO DEL PAGO ====================
 
-// Actualiza cuando cambia el monto pagado
- actualizarSaldoDisponible(): void {
-  /* if (this.montoPagado <= 0 ) {
-    this.montoPagado = 0.01;
-  }
-  if (this.montoPagadod <= 0) {
-    this.montoPagadod = 0.01;
-  } */
-  // Resetear todo al cambiar el monto principal
-  this.montoOriginalPagado = this.montoPagado;
-  this.montoOriginalPagadod = this.montoPagadod;
-
-  this.saldoDisponible = this.montoPagado;
-  this.saldoDisponibled = this.montoPagadod;
-
-  // Limpiar selecciones existentes
-  /* Object.keys(this.selectedRowsMap).forEach(key => {
-    this.selectedRowsMap[key].selected = false;
-    this.selectedRowsMap[key].montoAPagar = 0;
-  });
-   */
-  this.updatePagedPagos();
-  this.distribuirSaldoAFacturas();
-  //this.actualizarFacturasACancelar();
-} 
-
-distribuirSaldoAFacturas(): void {
-  this.saldoDisponible = this.montoOriginalPagado;
-    this.saldoDisponibled = this.montoOriginalPagadod;
-
-  // Primero, resetear todos los montos a pagar
-  Object.keys(this.selectedRowsMap).forEach(key => {
-    if (this.selectedRowsMap[key].selected) {
-      this.selectedRowsMap[key].montoAPagar = 0;
-    }
-  });
-  
-  // Luego, distribuir el saldo
-  Object.keys(this.selectedRowsMap).forEach(key => {
-    if(this.metodoPagoSeleccionado=='VES'){
-      if (this.selectedRowsMap[key].selected && this.saldoDisponible > 0) {
-        const factura = this.selectedRowsMap[key].data;
-        const difc = this.ndpendiActivo ? 0 : (Number(factura.difc) || 0);
-        const montoMaximo = factura.saldo + difc - factura.ppago;
-        const montoAPagar = Math.min(montoMaximo, this.saldoDisponible);
-        
-        this.selectedRowsMap[key].montoAPagar = montoAPagar;
-        this.saldoDisponible -= montoAPagar;
-      }
-    }else{
-      if (this.selectedRowsMap[key].selected && this.saldoDisponibled > 0) {
-        const factura = this.selectedRowsMap[key].data;
-        const montoMaximo = factura.saldo_dolar;
-        const montoAPagar = Math.min(montoMaximo, this.saldoDisponibled);
-        
-        this.selectedRowsMap[key].montoAPagar = montoAPagar;
-        this.saldoDisponibled -= montoAPagar;
-      }
-    }
-
-  });
-  
-  this.actualizarMonto();
+/**
+ * Monto neto de la factura: saldo + diferencia cambiaria (si aplica) - ppago.
+ * Es la misma fórmula que usa el backend para calcular el preabono.
+ */
+getMontoTotalFactura(key: string): number {
+  const factura = this.selectedRowsMap[key];
+  return factura ? this.calcularNetoFactura(factura.data) : 0;
 }
 
-  getMontoTotalFactura(key: string): number {
-    const factura = this.selectedRowsMap[key];
-    if (!factura) return 0;
-    const saldo = Number(factura.data.saldo) || 0;
-    const difc = this.ndpendiActivo ? 0 : (Number(factura.data.difc) || 0);
-    const ppago = Number(factura.data.ppago) || 0;
-    return saldo + difc - ppago;
-  }
+/** Recalcula el total a pagar sumando únicamente los montos de las facturas. */
+actualizarMonto(): void {
+  this.pagoPreview = this.obtenerFacturasPayload();
 
-  //ACTUALIZA EL MONTO EN BASE A LAS FILAS SELECCIONADAS
-  actualizarMonto(): void {
-    let totalMonto = 0;
-    let totalMontod = 0;
-    let totalMontoSeleccionado = 0;
-    let totalMontoSeleccionadod = 0;
-    
-    Object.keys(this.selectedRowsMap).forEach(key => {
-      if (!this.selectedRowsMap[key]?.selected) return;
-      
-      const factura = this.selectedRowsMap[key];
-      const monto = parseFloat((factura.montoAPagar || 0).toFixed(2)); 
-      const montod = this.metodoPagoSeleccionado === '$' ? parseFloat((monto / factura.data.cdolar).toFixed(2)) : 0;      
-      
-      const monto2 = this.metodoPagoSeleccionado === 'VES' ? parseFloat((factura.montoTotalSeleccionado || 0).toFixed(2)) : parseFloat((factura.data.monto / factura.data.cdolar).toFixed(2));      
-
-      const monto2d = this.metodoPagoSeleccionado === '$' ? parseFloat((factura.data.saldo / factura.data.cdolar).toFixed(2)) : 0;     
-      totalMonto += monto;
-      totalMontod += montod;
-      totalMontoSeleccionado += monto2;
-      totalMontoSeleccionadod += monto2d;
-    });
-    
-    this.montoACancelar = parseFloat(totalMonto.toFixed(2));
-    this.montoACancelard = parseFloat(totalMontod.toFixed(2));
-    this.montoSeleccionado = parseFloat(totalMontoSeleccionado.toFixed(2));
-    this.montoSeleccionadod = parseFloat(totalMontoSeleccionadod.toFixed(2));
-    // Validación de consistencia
-    /* if (totalMonto > this.montoOriginalPagado) {
-      console.error('Error: El monto aplicado excede el saldo original');
-    }
-
-    if (totalMontod > this.montoOriginalPagadod) {
-      console.error('Error: El monto aplicado excede el saldo original');
-    } */
-   //console.log('actualizaMonto')
-  }
+  this.montoACancelar = this.redondear(
+    this.pagoPreview.reduce((total, factura) => total + factura.montoAPagar, 0)
+  );
+  this.montoACancelard = this.redondear(
+    this.getSelectedKeys().reduce((total, key) => {
+      return total + (Number(this.selectedRowsMap[key].montoAPagarD) || 0);
+    }, 0)
+  );
+}
 
 }

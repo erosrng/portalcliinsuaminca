@@ -47,7 +47,7 @@
                       <form class="payment-form" *ngIf="tipoPagoSeleccionado">
                         <h4 class="section-title">Complete los datos del pago</h4>
 
-                          <div class="form-row" style="display: flex; gap: 16px;">
+                          <div class="form-row" style="display: flex; gap: 16px;" *ngIf="!esPagoBBVA">
                             <mat-form-field appearance="outline" class="col-md-6" style="flex: 1;">
                               <mat-label>Fecha del pago</mat-label>
                               <input 
@@ -65,7 +65,7 @@
                           </div>
 
                         <!-- Selección de Cuenta -->
-                        <div class="form-group" *ngIf="mostrarSelectorCuenta">
+                        <div class="form-group" *ngIf="mostrarSelectorCuenta && !esPagoBBVA">
                           <label class="form-label">Cuenta bancaria</label>
                           <select class="form-select" (change)="seleccionarCuenta($event.target)">
                             <option value="">Seleccione una cuenta</option>
@@ -76,7 +76,7 @@
                         </div>
                 
                         <!-- Info de la Cuenta Seleccionada -->
-                        <div class="account-card" *ngIf="cuentaSeleccionada">
+                        <div class="account-card" *ngIf="cuentaSeleccionada && !esPagoBBVA">
                           <div class="account-header">
                             <img src="./../../../assets/images/logobanc/{{cuentaSeleccionada.numcuent.substring(0, 4)}}.png" 
                                 alt="Logo banco" class="account-logo">
@@ -133,177 +133,139 @@
                           </div>
                         </div>
 
-                        <!-- Indicador de division de montos -->
+                        <!-- Monto global que el cliente va a pagar -->
                         <div class="form-group amount-group">
-                          <h3 class="ofertas-title pagos__title">Coloque monto pagado</h3>
-                           <input type="number" class="form-control" 
-                                  [(ngModel)]="montoPagado" 
-                                  name="monto_pagado" 
-                                  (keypress)="soloNumeros($event)"
-                                  (change)="actualizarSaldoDisponible()"
-                                  (wheel)="onWheel($event)"
-                                  [min]="0.01"
-                                  [step]="0.01"
-                                  required> 
+                          <h3 class="ofertas-title pagos__title">Monto que va a pagar</h3>
+                          <input type="number"
+                                 class="form-control"
+                                 [(ngModel)]="montoPagado"
+                                 name="monto_pagado"
+                                 (change)="onMontoPagadoChange()"
+                                 (keydown.enter)="$event.preventDefault()"
+                                 (keypress)="soloNumerosMonto($event)"
+                                 (wheel)="onWheel($event)"
+                                 [min]="0"
+                                 step="0.01"
+                                 inputmode="decimal"
+                                 placeholder="Ej. 50000.00">
+                          <small class="amount-note">
+                            Se distribuye automáticamente entre las facturas seleccionadas, en el orden en que las marca.
+                            Si escribe más que el total pendiente, se ajusta al total.
+                          </small>
+                          <small class="amount-note" *ngIf="selectedCount > 0">
+                            Total pendiente de las facturas seleccionadas:
+                            <strong>Bs {{ formatearMonto(getTotalSeleccionado()) }}</strong>
+                          </small>
+                        </div>
 
-                                <!-- <div class="form-group amount-group" *ngIf="montoACancelar"> -->
-                                <div class="form-group amount-group" *ngIf="montoSeleccionado">
-                                  <label class="form-label">Total a pagar de facturas seleccionadas:</label>
-                                  <div class="amount-display"  *ngIf="metodoPagoSeleccionado == 'VES'">
-                                    {{formatearMonto(montoSeleccionado)}}
-                                    <span class="currency-symbol">{{metodoPagoSeleccionado === 'VES' ? 'Bs' : '$'}}</span>
-                                  </div>
-
-                                  <div class="amount-display"  *ngIf="metodoPagoSeleccionado != 'VES'">
-                                    {{formatearMonto(montoSeleccionadod)}}
-                                    <span class="currency-symbol">{{metodoPagoSeleccionado === 'VES' ? 'Bs' : '$'}}</span>
-                                  </div>
-                                  <small class="amount-note">Monto calculado según facturas seleccionadas</small>
-                                </div>
-                          
-                                 <div class="saldo-info">
-                                  <div *ngIf="montoPagado > 0" class="d-flex flex-column gap-2">
-                                    <!-- Barra de progreso -->
-                                    <div class="progress" style="height: 10px;">
-                                      <div class="progress-bar bg-success" 
-                                           [style.width]="(montoACancelar / montoPagado * 100) + '%'"
-                                           role="progressbar"
-                                           [attr.aria-valuenow]="montoACancelar"
-                                           aria-valuemin="0"
-                                           [attr.aria-valuemax]="montoPagado">
-                                      </div>
-                                    </div>
-                                
-                                    <!-- Monto aplicado -->
-                                    <div *ngIf="montoACancelar > 0" class="saldo-aplicado d-flex align-items-center">
-                                      <span class="badge bg-success me-2">
-                                        <i class="fas fa-check-circle me-1"></i>
-                                      </span>
-                                      <span class="me-2 fw-bold">Aplicado:</span>
-                                      <span class="text-success fw-bold">
-                                        {{ formatearMonto(montoACancelar) }} {{ metodoPagoSeleccionado === 'VES' ? 'Bs' : '$' }}
-                                      </span>
-                                      <span class="ms-2 text-muted small">
-                                        ({{ metodoPagoSeleccionado === 'VES' ? (montoACancelar / montoPagado * 100).toFixed(0) : (montoACancelard / montoPagadod * 100).toFixed(0)  }}% del total)
-                                      </span>
-                                    </div>
-                                
-                                    <!-- Saldo disponible -->
-                                    <div class="saldo-disponible d-flex align-items-center">
-                                      <span class="badge bg-primary me-2">
-                                        <i class="fas fa-coins me-1"></i>
-                                      </span>
-                                      <span class="me-2 fw-bold">Disponible:</span>
-                                      <span class="text-primary fw-bold">
-                                        {{ metodoPagoSeleccionado === 'VES' ? formatearMonto(saldoDisponible) : saldoDisponibled   }} {{ metodoPagoSeleccionado === 'VES' ? 'Bs' : '$' }}
-                                      </span>
-                                      <span class="ms-2 text-muted small">
-                                        ({{ (saldoDisponible / montoPagado * 100).toFixed(0) }}% restante)
-                                      </span>
-                                    </div>
-                                
-                                    <!-- Total pagado -->
-                                    <div class="saldo-total d-flex align-items-center mt-2 pt-2 border-top">
-                                      <span class="badge bg-dark me-2">
-                                        <i class="fas fa-wallet me-1"></i>
-                                      </span>
-                                      <span class="me-2 fw-bold">Total transferido:</span>
-                                      <span class="text-dark fw-bold">
-                                        {{ formatearMonto(montoPagado) }} {{ metodoPagoSeleccionado === 'VES' ? 'Bs' : '$' }}
-                                      </span>
-                                    </div>
-                                  </div>
-                                </div>
-                          
-                          <small class="amount-note">Ingrese el monto total que va a pagar</small>
+                        <!-- Total asignado automáticamente -->
+                        <div class="form-group amount-group" *ngIf="selectedCount > 0">
+                          <h3 class="ofertas-title pagos__title">Total asignado</h3>
+                          <div class="amount-display">
+                            {{ formatearMonto(montoACancelar) }}
+                            <span class="currency-symbol">Bs</span>
+                          </div>
+                          <small class="amount-note">
+                            Es la suma de los montos que se aplicarán a cada factura. Abajo puede ver el desglose.
+                          </small>
                         </div>
 
                                   
       <div *ngIf="selectedCount > 0" class="selected-invoices-section mt-4">
-        <h3 class="ofertas-title pagos__title">Montos pagado por factura</h3>
+        <div class="selected-invoices-head">
+          <h3 class="ofertas-title pagos__title">Distribución por factura</h3>
+          <span class="selected-invoices-count">
+            {{ selectedCount }} {{ selectedCount === 1 ? 'factura' : 'facturas' }}
+          </span>
+        </div>
 
-        <div *ngFor="let key of getSelectedKeys()" class="invoice-payment-row mb-3 p-3 rounded" 
+        <div class="alert alert-info py-2 mt-2 mb-3" *ngIf="ndpendiActivo">
+          <i class="fas fa-info-circle me-1"></i>
+          Cliente con <strong>indexación pendiente (ndpendi = S)</strong>:
+          el <strong>pronto pago</strong> y la <strong>diferencia cambiaria</strong>
+          se muestran como referencia, pero <strong>no se aplican</strong> al pago.
+        </div>
+
+        <div *ngFor="let key of getSelectedKeys(); trackBy: trackByKey" class="invoice-payment-row"
             [ngClass]="{
-              'border-success bg-success-light': isFacturaPagadaCompleta(key),
-              'border-warning bg-warning-light': !isFacturaPagadaCompleta(key)
+              'is-paid': isFacturaPagadaCompleta(key),
+              'is-partial': !isFacturaPagadaCompleta(key)
             }">
-          <div class="d-flex align-items-center justify-content-between">
-            <div class="invoice-info">
-              <div class="d-flex align-items-center">
-                <!-- Ícono de estado -->
-                <span class="badge me-2" [ngClass]="{
-                      'bg-success': isFacturaPagadaCompleta(key),
-                      'bg-warning': !isFacturaPagadaCompleta(key)
-                    }">
-                  <i class="fas" [ngClass]="{
-                        'fa-check-circle': isFacturaPagadaCompleta(key),
-                        'fa-exclamation-circle': !isFacturaPagadaCompleta(key)
-                      }"></i>
-                </span>
-                
-                <span class="sucursal-badge" [ngClass]="'sucursal--' + selectedRowsMap[key].data.sucursal_cod" [title]="'Factura de ' + selectedRowsMap[key].data.sucursal">
-                                    {{ selectedRowsMap[key].data.sucursal || '—' }}
-                                    <div class="custom-tooltip">Factura de {{ selectedRowsMap[key].data.sucursal }}</div>
-                                  </span>
-                                <strong>{{ selectedRowsMap[key].data.tipo_doc }}-{{ selectedRowsMap[key].data.numero | numeroFacturaVisual }}</strong>
-              </div>
-              
-              <div class="d-flex flex-wrap gap-3 mt-2">
-                <!-- Saldo total -->
-                <div class="saldo-info">
-                  <span class="text-muted small">Saldo total:</span>
-                  <span class="fw-bold">
-                    {{ metodoPagoSeleccionado === 'VES' ? 'Bs' : '$' }} 
-                    {{ getMontoTotalFactura(key) | number:'1.2-2' }}
-                  </span>
-                </div>
-                
-                <!-- Monto aplicado -->
-                <div class="aplicado-info">
-                  <span class="text-muted small">Aplicado:</span>
-                  <span class="fw-bold text-success">
-                    {{ metodoPagoSeleccionado === 'VES' ? 'Bs' : '$' }} 
-                    {{ selectedRowsMap[key].montoAPagar | number:'1.2-2' }}
-                  </span>
-                </div>
-                
-                <!-- Saldo pendiente -->
-                <div *ngIf="!isFacturaPagadaCompleta(key)" class="pendiente-info">
-                  <span class="text-muted small">Pendiente:</span>
-                  <span class="fw-bold text-danger">
-                    {{ metodoPagoSeleccionado === 'VES' ? 'Bs' : '$' }} 
-                    {{ (getMontoTotalFactura(key) - selectedRowsMap[key].montoAPagar) | number:'1.2-2' }}
-                  </span>
-                </div>
-                
-                <!-- Barra de progreso -->
-                <div class="w-100 mt-1">
-                  <div class="progress" style="height: 6px;">
-                    <div class="progress-bar" 
-                        [ngClass]="{
-                          'bg-success': isFacturaPagadaCompleta(key),
-                          'bg-warning': !isFacturaPagadaCompleta(key)
-                        }"
-                        [style.width]="getPorcentajePagado(key) + '%'">
-                    </div>
-                  </div>
-                  <small class="text-muted">{{ getPorcentajePagado(key) }}% pagado</small>
-                </div>
+          <div class="invoice-payment-head">
+            <div class="invoice-payment-id">
+              <span class="invoice-status-dot"
+                    [ngClass]="isFacturaPagadaCompleta(key) ? 'bg-success' : 'bg-warning'">
+                <i class="fas" [ngClass]="isFacturaPagadaCompleta(key) ? 'fa-check' : 'fa-exclamation'"></i>
+              </span>
+              <span class="sucursal-badge"
+                    [ngClass]="'sucursal--' + selectedRowsMap[key].data.sucursal_cod"
+                    [title]="'Factura de ' + selectedRowsMap[key].data.sucursal">
+                {{ selectedRowsMap[key].data.sucursal || '—' }}
+              </span>
+              <strong class="invoice-number">
+                {{ selectedRowsMap[key].data.tipo_doc }}-{{ selectedRowsMap[key].data.numero | numeroFacturaVisual }}
+              </strong>
+              <span class="badge bg-secondary ms-2" *ngIf="ndpendiActivo"
+                    title="ndpendi = S: pronto pago y diferencia cambiaria no se aplican">
+                ndpendi: sin ppago/d/cambio
+              </span>
+            </div>
+            <span class="invoice-paid-pill" [ngClass]="{ 'is-partial': !isFacturaPagadaCompleta(key) }">
+              {{ getPorcentajePagado(key) }}% pagado
+            </span>
+          </div>
+
+          <div class="invoice-payment-metrics">
+            <div class="invoice-metric">
+              <span class="invoice-metric-label">Saldo total</span>
+              <span class="invoice-metric-value">
+                {{ metodoPagoSeleccionado === 'VES' ? 'Bs' : '$' }}
+                {{ getMontoTotalFactura(key) | number:'1.2-2' }}
+              </span>
+            </div>
+
+            <div class="invoice-metric">
+              <span class="invoice-metric-label">Aplicado</span>
+              <span class="invoice-metric-value is-success">
+                {{ metodoPagoSeleccionado === 'VES' ? 'Bs' : '$' }}
+                {{ selectedRowsMap[key].montoAPagar | number:'1.2-2' }}
+              </span>
+            </div>
+
+            <div *ngIf="!isFacturaPagadaCompleta(key)" class="invoice-metric">
+              <span class="invoice-metric-label">Pendiente</span>
+              <span class="invoice-metric-value is-danger">
+                {{ metodoPagoSeleccionado === 'VES' ? 'Bs' : '$' }}
+                {{ (getMontoTotalFactura(key) - selectedRowsMap[key].montoAPagar) | number:'1.2-2' }}
+              </span>
+            </div>
+          </div>
+
+          <div class="invoice-progress">
+            <div class="progress">
+              <div class="progress-bar"
+                  [style.width]="getPorcentajePagado(key) + '%'">
               </div>
             </div>
-            
-            <!-- <div class="invoice-amount-input">
-              <input type="number" 
-                    class="form-control"
-                    [(ngModel)]="selectedRowsMap[key].montoAPagar"
-                    [name]="'montoFactura_' + key"
-                    [min]="0.01"
-                    [max]="selectedRowsMap[key].data.saldo + selectedRowsMap[key].data.difc"
-                    step="0.01"
-                    (change)="validarMontoFactura(key)"
-                    placeholder="Monto a pagar"
-                    required>
-            </div> -->
+            <span class="invoice-progress-label">{{ getPorcentajePagado(key) }}%</span>
+          </div>
+
+          <div class="invoice-amount-input">
+            <label class="form-label mb-1" [for]="'montoFactura_' + key">Monto asignado</label>
+            <input type="number"
+                  class="form-control"
+                  [id]="'montoFactura_' + key"
+                  [value]="selectedRowsMap[key].montoAPagar"
+                  [name]="'montoFactura_' + key"
+                  readonly
+                  tabindex="-1">
+            <small class="invoice-amount-max">
+              Máx: {{ metodoPagoSeleccionado === 'VES' ? 'Bs' : '$' }}
+              {{ getMontoTotalFactura(key) | number:'1.2-2' }}
+            </small>
+            <small class="text-muted d-block text-end">
+              Se asigna automáticamente
+            </small>
           </div>
         </div>
       </div>
@@ -318,9 +280,211 @@
                                     placeholder="Listado de facturas a cancelar"
                                     [value]="facturasACancelarVisual" name="facturas" readonly></textarea>
                         </div>
+
+                        <!-- Vista previa técnica: exactamente lo que recibe el API -->
+                        <details class="pago-preview" *ngIf="selectedCount > 0">
+                          <summary>
+                            <span><i class="fas fa-code me-1"></i> Ver lo que se enviará al API</span>
+                            <span class="pago-preview-total">Bs {{ formatearMonto(montoACancelar) }}</span>
+                          </summary>
+                          <div class="table-responsive mt-2">
+                            <table class="table table-sm align-middle pago-preview-table">
+                              <thead>
+                                <tr>
+                                  <th>Factura</th>
+                                  <th class="text-end">Saldo</th>
+                                  <th class="text-end">Ret/IVA</th>
+                                  <th class="text-end">P. pago</th>
+                                  <th class="text-end">D/cambio</th>
+                                  <th class="text-end">Monto a pagar</th>
+                                  <th class="text-end">Abono API</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                <tr *ngFor="let f of pagoPreview; trackBy: trackByPreview">
+                                  <td>{{ f.tipo_doc }}-{{ f.numero | numeroFacturaVisual }}</td>
+                                  <td class="text-end">{{ formatearMonto(f.saldo) }}</td>
+                                  <td class="text-end">{{ formatearMonto(f.reteiva) }}</td>
+                                  <td class="text-end">
+                                    {{ formatearMonto(f.ppagoVisual) }}
+                                    <span class="badge bg-secondary ms-1" *ngIf="!f.aplicaPpago">No aplica</span>
+                                  </td>
+                                  <td class="text-end">
+                                    {{ formatearMonto(f.difcVisual) }}
+                                    <span class="badge bg-secondary ms-1" *ngIf="!f.aplicaDifc">No aplica</span>
+                                  </td>
+                                  <td class="text-end fw-bold">{{ formatearMonto(f.montoAPagar) }}</td>
+                                  <td class="text-end">{{ formatearMonto(f.abono) }}</td>
+                                </tr>
+                              </tbody>
+                              <tfoot>
+                                <tr>
+                                  <th colspan="5" class="text-end">Total</th>
+                                  <th class="text-end">{{ formatearMonto(montoACancelar) }}</th>
+                                  <th></th>
+                                </tr>
+                              </tfoot>
+                            </table>
+                          </div>
+                          <small class="text-muted d-block mt-1">
+                            <strong>Monto a pagar</strong> es el neto final.
+                            <strong>Abono API</strong> = monto a pagar + pronto pago aplicado.
+                            La <strong>Ret/IVA</strong> se descuenta cuando el cliente es agente de retención.
+                            En BBVA solo se envía <strong>montoAPagar</strong>.
+                            En pago parcial el backend recalcula <strong>ppago = 0</strong> y prorratea el <strong>dcambio</strong>.
+                            Con <strong>ndpendi = S</strong> el pronto pago y la diferencia cambiaria se muestran solo como referencia y <strong>no se aplican</strong>.
+                          </small>
+                        </details>
+
+                        <!-- ================= PAGO EN LÍNEA BBVA PROVINCIAL ================= -->
+                        <div class="bbva-panel" *ngIf="esPagoBBVA">
+                          <div class="bbva-panel-head">
+                            <img src="assets/images/bbva-provincial.png" alt="BBVA Provincial" class="bbva-logo">
+                            <span class="bbva-status-pill" *ngIf="bbvaEstado"
+                              [ngClass]="{
+                                'is-paid': bbvaEstado === 'PA',
+                                'is-processing': bbvaEstado === 'GE' || bbvaEstado === 'EP',
+                                'is-error': bbvaEstado === 'RE' || bbvaEstado === 'CA' || bbvaEstado === 'ER' || bbvaEstado === 'AN'
+                              }">
+                              {{ bbvaEstado === 'PA' ? 'Pagado' :
+                                 bbvaEstado === 'EP' ? 'En proceso' :
+                                 bbvaEstado === 'GE' ? 'Orden generada' : 'Revisar' }}
+                            </span>
+                          </div>
+                          <h4 class="section-title">Pago en línea BBVA Provincial</h4>
+                          <p class="bbva-intro">
+                            <i class="fas fa-lock me-1"></i>
+                            Complete el pago dentro del portal, en la pasarela segura del banco.
+                            No comparta sus claves ni datos bancarios con terceros.
+                          </p>
+
+                          <div class="bbva-steps" aria-label="Progreso del pago BBVA">
+                            <div class="bbva-step"
+                              [class.is-active]="!bbvaComprobante"
+                              [class.is-done]="!!bbvaComprobante">
+                              <span class="bbva-step-dot">1</span>
+                              <span>Orden</span>
+                            </div>
+                            <div class="bbva-step"
+                              [class.is-active]="bbvaComprobante && bbvaEstado !== 'PA'"
+                              [class.is-done]="bbvaEstado === 'PA'">
+                              <span class="bbva-step-dot">2</span>
+                              <span>Pago</span>
+                            </div>
+                            <div class="bbva-step"
+                              [class.is-active]="bbvaEstado === 'PA'">
+                              <span class="bbva-step-dot">3</span>
+                              <span>Confirmado</span>
+                            </div>
+                          </div>
+
+                          <div class="bbva-resumen">
+                            <div class="d-flex justify-content-between align-items-center">
+                              <span class="fw-bold">Facturas seleccionadas</span>
+                              <span class="badge bg-secondary">{{ selectedCount }}</span>
+                            </div>
+
+                            <ul class="bbva-lista" *ngIf="pagoPreview.length > 0">
+                              <li *ngFor="let f of pagoPreview; trackBy: trackByPreview">
+                                <span>
+                                  {{ f.tipo_doc }}-{{ f.numero | numeroFacturaVisual }}
+                                </span>
+                                <strong>Bs {{ f.montoAPagar | number:'1.2-2' }}</strong>
+                              </li>
+                            </ul>
+                            <p class="text-muted small mb-2" *ngIf="selectedCount === 0">
+                              Seleccione una o varias facturas en la tabla para continuar.
+                              Indique el monto total que va a pagar y se distribuirá automáticamente.
+                            </p>
+                            <p class="text-muted small mb-2"
+                               *ngIf="selectedCount > 0 && pagoPreview.length < selectedCount">
+                              {{ selectedCount - pagoPreview.length }} factura(s) no alcanzaron a cubrirse con el monto indicado.
+                            </p>
+
+                            <div class="amount-display bbva-total">
+                              {{ formatearMonto(montoACancelar) }}
+                              <span class="currency-symbol">Bs</span>
+                            </div>
+                            <small class="amount-note">Monto total a pagar en el banco</small>
+                          </div>
+
+                          <button type="button" class="submit-btn mt-3"
+                            (click)="generarBotonBBVA()"
+                            [disabled]="bbvaGenerando || selectedCount === 0 || montoACancelar <= 0">
+                            <i class="fas" [ngClass]="bbvaGenerando ? 'fa-spinner fa-spin' : 'fa-qrcode'"></i>
+                            {{ bbvaGenerando ? 'Generando botón...' : 'Generar botón de pago' }}
+                          </button>
+                          <small class="text-muted d-block mt-2">
+                            Si genera un nuevo botón, el anterior de estas facturas queda invalidado.
+                          </small>
+
+                          <!-- Botón con el estilo oficial de BBVA Provincial -->
+                          <div id="bbvaBotonWrapper" class="bbva-boton-wrapper" *ngIf="bbvaBotonListo">
+                            <button *ngIf="!bbvaUsarMock" type="button" class="bbva-pay-button" (click)="enviarFormularioBBVA()">
+                              <span>Botón de Pagos <strong>BBVA</strong> Provincial</span>
+                            </button>
+                            <small *ngIf="!bbvaUsarMock" class="bbva-pay-note">
+                              Será redirigido a la pasarela segura de BBVA Provincial.
+                            </small>
+                          </div>
+
+                          <div class="bbva-estado" *ngIf="bbvaComprobante">
+                            <div *ngIf="bbvaEstado === 'PA'">
+                              <div class="bbva-estado-line">
+                                <span class="text-muted">Nro. de orden:</span>
+                                <strong>{{ bbvaComprobante }}</strong>
+                              </div>
+                              <div class="bbva-estado-line" *ngIf="bbvaMonto > 0">
+                                <span class="text-muted">Monto pagado:</span>
+                                <strong>Bs {{ formatearMonto(bbvaMonto) }}</strong>
+                              </div>
+                            </div>
+                            <small class="text-muted d-block mt-1" *ngIf="bbvaEstado !== 'PA'">
+                              Todavía no se ha realizado ningún pago. El número de orden se muestra al confirmar.
+                            </small>
+                            <div class="bbva-estado-line" *ngIf="bbvaReferencia">
+                              <span class="text-muted">Referencia banco:</span>
+                              <strong>{{ bbvaReferencia }}</strong>
+                            </div>
+                            <div class="bbva-estado-line" *ngIf="bbvaFechaPago">
+                              <span class="text-muted">Fecha del pago:</span>
+                              <strong>{{ bbvaFechaPago }}</strong>
+                            </div>
+
+                            <button type="button" class="btn btn-outline-primary w-100 mt-2"
+                              (click)="verificarPagoBBVA()"
+                              [disabled]="bbvaVerificando">
+                              <i class="fas" [ngClass]="bbvaVerificando ? 'fa-spinner fa-spin' : 'fa-sync-alt'"></i>
+                              {{ bbvaVerificando ? 'Consultando...' : 'Verificar pago' }}
+                            </button>
+
+                            <div class="alert mt-2 mb-0 py-2"
+                              *ngIf="bbvaMensaje"
+                              [ngClass]="{
+                                'alert-success': bbvaEstado === 'PA',
+                                'alert-warning': bbvaEstado === 'EP' || bbvaEstado === 'GE',
+                                'alert-danger': bbvaEstado === 'RE' || bbvaEstado === 'CA' || bbvaEstado === 'ER' || bbvaEstado === 'AN'
+                              }">
+                              <i class="fas me-1" [ngClass]="{
+                                'fa-check-circle': bbvaEstado === 'PA',
+                                'fa-clock': bbvaEstado === 'EP' || bbvaEstado === 'GE',
+                                'fa-times-circle': bbvaEstado === 'RE' || bbvaEstado === 'CA' || bbvaEstado === 'ER' || bbvaEstado === 'AN'
+                              }"></i>
+                              {{ bbvaMensaje }}
+                              <small class="d-block mt-1" *ngIf="bbvaEstado === 'EP'">
+                                Reintentando automáticamente cada 5 segundos (máximo 2 minutos).
+                              </small>
+                            </div>
+
+                            <div class="alert alert-danger mt-2 mb-0 py-2" *ngIf="bbvaError">
+                              {{ bbvaError }}
+                            </div>
+                          </div>
+                        </div>
+                        <!-- =============== FIN PAGO EN LÍNEA BBVA =============== -->
                 
 
-                        <div class="form-group mt-3">
+                        <div class="form-group mt-3" *ngIf="!esPagoBBVA">
                                           
                           <mat-form-field appearance="outline" class="col-md-6" style="flex: 1;">
                             <mat-label>Número de referencia</mat-label>
@@ -337,7 +501,7 @@
                         </div>
 
                         <!-- Comprobante -->
-                        <div class="form-group">
+                        <div class="form-group" *ngIf="!esPagoBBVA">
                           <label class="form-label">Comprobante de pago</label>
                           <div class="file-upload">
                             <input type="file" id="comprobante" name="comprobante" 
@@ -351,9 +515,8 @@
                         </div>
                 
                         <!-- Botón de Envío -->
-                        <button type="submit" class="submit-btn" 
-                        [disabled]="saldoDisponible<montoACancelar && saldoDisponible>0 && !numeroReferencia 
-                        && !archivoComprobante && !cuentaSeleccionada && !cuentaSeleccionada"
+                        <button type="submit" class="submit-btn" *ngIf="!esPagoBBVA"
+                        [disabled]="!numeroReferencia || !cuentaSeleccionada || !fechaTransferencia || montoACancelar <= 0 || !archivoComprobante"
                         (click)="enviapago()">
                           Registrar Pago
                           <i class="fas fa-paper-plane"></i>
@@ -543,7 +706,9 @@
                                 <td colspan="17" class="text-center py-4" style="background-color: #939394;">
                                   <div class="d-flex flex-column align-items-center">
                                     <span class="text-muted" style="font-weight: 500;">
-                                      Debe seleccionar la fecha del pago para ver la información
+                                      {{ esPagoBBVA
+                                        ? 'No hay facturas pendientes para este cliente.'
+                                        : 'Debe seleccionar la fecha del pago para ver la información' }}
                                     </span>
                                   </div>
                                 </td>
@@ -555,7 +720,7 @@
                                 <mat-checkbox 
                                   [(ngModel)]="row.selected" 
                                   (change)="toggleRowSelection(row)"
-                                  [disabled]="saldoDisponible <= 0 && !row.selected && noTieneRetencion(row)">
+                                  [disabled]="!esPagoBBVA && !row.selected && noTieneRetencion(row)">
                                 </mat-checkbox>
                                   
                                   <!-- Indicador visual para estado de retención - SOLO si NO es exento -->
@@ -610,6 +775,51 @@
 
             </div>
         </div>
+</div>
+
+<!-- Confirmación antes de salir a la pasarela de BBVA -->
+<div class="bbva-modal" [class.is-open]="bbvaModalAbierto">
+  <div class="bbva-modal-card bbva-modal-card--confirm">
+    <div class="bbva-modal-head">
+      <img src="assets/images/bbva-provincial.png" alt="BBVA Provincial" class="bbva-modal-logo">
+      <div class="bbva-modal-title">
+        <strong>Pago en línea</strong>
+        <span>BBVA Provincial</span>
+      </div>
+      <button type="button" class="bbva-modal-close" (click)="cerrarModalBBVA()" aria-label="Cerrar">
+        <i class="fas fa-times"></i>
+      </button>
+    </div>
+
+    <div class="bbva-modal-body bbva-modal-body--confirm">
+      <i class="fas fa-shield-alt bbva-confirm-icon"></i>
+      <h3>Continuar con BBVA Provincial</h3>
+      <p>
+        Por seguridad, BBVA no permite mostrar su pasarela dentro de otros portales.
+        Al continuar, se abrirá en esta misma pestaña.
+      </p>
+
+      <div class="bbva-confirm-amount">
+        <span>Monto a pagar</span>
+        <strong>Bs {{ formatearMonto(bbvaMonto || montoACancelar) }}</strong>
+      </div>
+
+      <small>
+        <i class="fas fa-info-circle"></i>
+        Al terminar, vuelve al portal. El estado del pago se actualizará automáticamente.
+      </small>
+    </div>
+
+    <div class="bbva-modal-foot bbva-modal-foot--confirm">
+      <button type="button" class="btn btn-outline-secondary" (click)="cerrarModalBBVA()">
+        Cancelar
+      </button>
+      <button type="button" class="btn btn-primary bbva-continue-button" (click)="continuarPagoBBVA()">
+        Continuar a BBVA
+        <i class="fas fa-arrow-right ms-1"></i>
+      </button>
+    </div>
+  </div>
 </div>
 
 <app-footer></app-footer>
