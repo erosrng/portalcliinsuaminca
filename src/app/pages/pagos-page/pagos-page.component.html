@@ -148,35 +148,39 @@
                           </small>
                         </div>
 
-                        <!-- Resumen: monto tildado vs monto transferido -->
+                        <!-- Resumen del monto transferido -->
                         <div class="pago-resumen" *ngIf="selectedCount > 0">
                           <div class="resumen-top">
                             <div class="resumen-top-title">
                               <i class="fas fa-chart-pie"></i>
-                              <span>Resumen del pago</span>
+                              <span>Resumen del monto transferido</span>
                             </div>
-                            <span class="resumen-chip" [ngClass]="claseCobertura">
+                            <span class="resumen-chip" [ngClass]="claseAplicacion">
                               <i class="fas"
-                                 [ngClass]="claseCobertura === 'is-full'
+                                 [ngClass]="claseAplicacion === 'is-full'
                                    ? 'fa-check-circle'
-                                   : (claseCobertura === 'is-partial' ? 'fa-adjust' : 'fa-circle-exclamation')"></i>
-                              {{ claseCobertura === 'is-full'
-                                ? 'Cubierto'
-                                : (claseCobertura === 'is-partial' ? 'Parcial' : 'Sin monto') }}
+                                   : (claseAplicacion === 'is-partial'
+                                     ? 'fa-hourglass-half'
+                                     : (claseAplicacion === 'is-empty' ? 'fa-circle-exclamation' : 'fa-circle-info'))"></i>
+                              {{ claseAplicacion === 'is-full'
+                                ? 'Aplicado'
+                                : (claseAplicacion === 'is-partial'
+                                  ? 'Pendiente'
+                                  : (claseAplicacion === 'is-empty' ? 'Sin aplicar' : 'Sin monto')) }}
                             </span>
                           </div>
 
                           <div class="pago-resumen-grid">
-                            <div class="resumen-card resumen-card--tildado">
+                            <div class="resumen-card resumen-card--transferido" *ngIf="montoPagadoIngresado">
                               <span class="resumen-label">
-                                <i class="fas fa-file-invoice-dollar me-1"></i>
-                                Monto tildado
+                                <i class="fas fa-money-bill-transfer me-1"></i>
+                                Monto transferido
                               </span>
                               <span class="resumen-valor">
                                 {{ metodoPagoSeleccionado === 'VES' ? 'Bs' : '$' }}
-                                {{ formatearMonto(montoTildado) }}
+                                {{ formatearMonto(montoTransferido) }}
                               </span>
-                              <small>Referencia: {{ selectedCount }} {{ selectedCount === 1 ? 'factura' : 'facturas' }}</small>
+                              <small>Monto que indicaste</small>
                             </div>
 
                             <div class="resumen-card resumen-card--aplicado" *ngIf="montoPagadoIngresado">
@@ -191,28 +195,34 @@
                               <small>De lo que transferiste</small>
                             </div>
 
-                            <div class="resumen-card resumen-card--disponible" *ngIf="montoDisponiblePorTildar > 0">
+                            <div class="resumen-card resumen-card--pendiente"
+                                 [ngClass]="{ 'is-complete': !hayPendientePorAplicar }"
+                                 *ngIf="montoPagadoIngresado">
                               <span class="resumen-label">
-                                <i class="fas fa-wallet me-1"></i>
-                                Disponible por tildar
+                                <i class="fas fa-hourglass-half me-1"></i>
+                                Pendiente por aplicar
                               </span>
                               <span class="resumen-valor">
                                 {{ metodoPagoSeleccionado === 'VES' ? 'Bs' : '$' }}
-                                {{ formatearMonto(montoDisponiblePorTildar) }}
+                                {{ formatearMonto(montoPendientePorAplicar) }}
                               </span>
-                              <small>Selecciona más facturas para aplicarlo</small>
+                              <small>
+                                {{ hayPendientePorAplicar
+                                  ? 'Selecciona más facturas para aplicarlo'
+                                  : 'Monto aplicado en su totalidad' }}
+                              </small>
                             </div>
 
-                            <div class="resumen-card resumen-card--faltante" *ngIf="montoPagadoIngresado && montoFaltante > 0">
+                            <div class="resumen-card resumen-card--referencia">
                               <span class="resumen-label">
-                                <i class="fas fa-triangle-exclamation me-1"></i>
-                                Falta por cubrir
+                                <i class="fas fa-file-invoice-dollar me-1"></i>
+                                Monto tildado
                               </span>
                               <span class="resumen-valor">
                                 {{ metodoPagoSeleccionado === 'VES' ? 'Bs' : '$' }}
-                                {{ formatearMonto(montoFaltante) }}
+                                {{ formatearMonto(montoTildado) }}
                               </span>
-                              <small>De las facturas seleccionadas</small>
+                              <small>Referencia: {{ selectedCount }} {{ selectedCount === 1 ? 'factura' : 'facturas' }}</small>
                             </div>
                           </div>
 
@@ -223,25 +233,21 @@
 
                           <div class="resumen-progreso" *ngIf="montoPagadoIngresado">
                             <div class="resumen-progreso-head">
-                              <span><i class="fas fa-gauge-high me-1"></i> Cobertura de facturas</span>
-                              <strong>{{ porcentajeCobertura }}%</strong>
+                              <span><i class="fas fa-gauge-high me-1"></i> Aplicado del monto transferido</span>
+                              <strong>{{ porcentajeAplicadoDelTransferido }}%</strong>
                             </div>
                             <div class="progress progress-modern">
                               <div class="progress-bar"
-                                   [ngClass]="claseCobertura"
-                                   [style.width]="porcentajeCobertura + '%'"></div>
+                                   [ngClass]="claseAplicacion"
+                                   [style.width]="porcentajeAplicadoDelTransferido + '%'"></div>
                             </div>
                             <div class="resumen-progreso-info">
-                              <span>{{ porcentajeCobertura }}% de las facturas seleccionadas cubiertas</span>
-                              <strong *ngIf="montoDisponiblePorTildar > 0" class="text-warning">
+                              <span>{{ porcentajeAplicadoDelTransferido }}% del monto transferido aplicado</span>
+                              <strong *ngIf="hayPendientePorAplicar" class="text-warning">
                                 Te quedan {{ metodoPagoSeleccionado === 'VES' ? 'Bs' : '$' }}
-                                {{ formatearMonto(montoDisponiblePorTildar) }} disponibles para tildar más facturas.
+                                {{ formatearMonto(montoPendientePorAplicar) }} pendientes por aplicar.
                               </strong>
-                              <strong *ngIf="montoFaltante > 0" class="text-danger">
-                                Faltan {{ metodoPagoSeleccionado === 'VES' ? 'Bs' : '$' }}
-                                {{ formatearMonto(montoFaltante) }} para cubrir todas las facturas seleccionadas.
-                              </strong>
-                              <strong *ngIf="montoDisponiblePorTildar <= 0 && montoFaltante <= 0" class="text-success">
+                              <strong *ngIf="!hayPendientePorAplicar" class="text-success">
                                 Todo el monto transferido está aplicado.
                               </strong>
                             </div>
@@ -254,17 +260,17 @@
                                 Aplicado: {{ metodoPagoSeleccionado === 'VES' ? 'Bs' : '$' }}
                                 {{ formatearMonto(montoAplicado) }}
                               </span>
-                              <span *ngIf="montoDisponiblePorTildar > 0">
-                                <i class="fas fa-wallet me-1"></i>
-                                Por aplicar: {{ metodoPagoSeleccionado === 'VES' ? 'Bs' : '$' }}
-                                {{ formatearMonto(montoDisponiblePorTildar) }}
+                              <span *ngIf="hayPendientePorAplicar">
+                                <i class="fas fa-hourglass-half me-1"></i>
+                                Pendiente: {{ metodoPagoSeleccionado === 'VES' ? 'Bs' : '$' }}
+                                {{ formatearMonto(montoPendientePorAplicar) }}
                               </span>
                             </div>
                             <div class="barra-stack">
                               <div class="barra-stack-aplicado"
                                    [style.width]="porcentajeAplicadoDelTransferido + '%'"></div>
                               <div class="barra-stack-disponible"
-                                   [style.width]="porcentajeDisponibleDelTransferido + '%'"></div>
+                                   [style.width]="porcentajePendienteDelTransferido + '%'"></div>
                             </div>
                           </div>
                         </div>
@@ -549,7 +555,7 @@
                 
                         <!-- Botón de Envío -->
                         <button type="submit" class="submit-btn" *ngIf="!esPagoBBVA"
-                        [disabled]="!numeroReferencia || !cuentaSeleccionada || !fechaTransferencia || !montoPagadoIngresado || montoExcedeSeleccionado || montoACancelar <= 0 || !archivoComprobante"
+                        [disabled]="!numeroReferencia || !cuentaSeleccionada || !fechaTransferencia || !montoPagadoIngresado || hayPendientePorAplicar || montoACancelar <= 0 || !archivoComprobante"
                         (click)="enviapago()">
                           Registrar Pago
                           <i class="fas fa-paper-plane"></i>
@@ -609,7 +615,7 @@
 
                         <div class="row" *ngIf="fechaTransferencia">
                             <div class="container">
-                            <div class="d-flex align-items-center justify-content-left gap-3">
+                            <div class="d-flex align-items-center justify-content-left gap-3 facturas-toolbar">
                                 <mat-form-field appearance="outline" class="mr-2" style="max-width: 300px;">
                                 <mat-label>Buscar documento..</mat-label>
                                 <input matInput (keyup)="applyFilters($event)" placeholder="Buscar por documento o número">

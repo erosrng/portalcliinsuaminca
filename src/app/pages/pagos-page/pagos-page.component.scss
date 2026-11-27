@@ -101,6 +101,89 @@
     margin-top: auto;
 }
 
+/* En escritorio, formulario y tabla con altura fija y scroll interno */
+@media (min-width: 992px) {
+  .pagos-form-col,
+  .pagos-table-col {
+    height: calc(100vh - 190px);
+    min-height: 560px;
+  }
+
+  .pagos-form-card .card-body {
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: thin;
+    scrollbar-color: #b9c8d8 transparent;
+  }
+
+  .pagos-form-card .card-body::-webkit-scrollbar {
+    width: 8px;
+  }
+
+  .pagos-form-card .card-body::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .pagos-form-card .card-body::-webkit-scrollbar-thumb {
+    background: #b9c8d8;
+    border-radius: 999px;
+  }
+
+  .pagos-table-col {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .pagos-table-col > .container-fluid:last-child {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .pagos-table-col .table-responsive {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    scrollbar-width: thin;
+    scrollbar-color: #b9c8d8 transparent;
+  }
+
+  .pagos-table-col .table-responsive::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  .pagos-table-col .table-responsive::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .pagos-table-col .table-responsive::-webkit-scrollbar-thumb {
+    background: #b9c8d8;
+    border-radius: 999px;
+  }
+
+  .pagos-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+  }
+}
+
+/* Toolbar de búsqueda/orden */
+.facturas-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.facturas-toolbar mat-form-field {
+  width: 100%;
+  max-width: 300px;
+}
+
 .pagos-form-title {
     color: #343a40;
 }
@@ -419,7 +502,7 @@
 }
 
 .amount-note--transferido {
-  font-size: 1.7rem;
+  font-size: 1.25rem;
   color: vars.$text-color;
   font-weight: 600;
 }
@@ -472,7 +555,8 @@
 
   &.is-full { background: #e8f8ee; color: #0f7243; }
   &.is-partial { background: #fff6d9; color: #8a6100; }
-  &.is-empty { background: #eef2f7; color: #5c6b7a; }
+  &.is-empty { background: #ffeaea; color: #b02a37; }
+  &.is-none { background: #eef2f7; color: #5c6b7a; }
 }
 
 .pago-resumen-grid {
@@ -520,21 +604,44 @@
 }
 
 .resumen-valor {
-  font-size: clamp(2rem, 3.4vw, 2.6rem);
+  font-size: clamp(1.6rem, 2.2vw, 2rem);
   font-weight: 800;
   line-height: 1.1;
   color: vars.$menu-color;
   font-variant-numeric: tabular-nums;
   white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .resumen-card--tildado {
   border-left: 5px solid #0d6efd;
   background: linear-gradient(135deg, #ffffff 0%, #f2f7ff 100%);
 }
+.resumen-card--transferido {
+  border-left: 5px solid #0d6efd;
+  background: linear-gradient(135deg, #ffffff 0%, #eef6ff 100%);
+}
 .resumen-card--aplicado {
   border-left: 5px solid #198754;
   background: linear-gradient(135deg, #ffffff 0%, #f1fbf5 100%);
+}
+.resumen-card--pendiente {
+  border-left: 5px solid #ffc107;
+  background: linear-gradient(135deg, #fffdf3 0%, #fff8dd 100%);
+}
+.resumen-card--pendiente .resumen-valor { color: #8a6100; }
+.resumen-card--pendiente.is-complete {
+  border-left-color: #198754;
+  background: linear-gradient(135deg, #f2fbf5 0%, #e8f8ee 100%);
+}
+.resumen-card--pendiente.is-complete .resumen-valor { color: #0f7243; }
+.resumen-card--referencia {
+  border-left: 5px solid #94a3b8;
+  background: linear-gradient(135deg, #fbfcfe 0%, #f3f6fa 100%);
+}
+.resumen-card--referencia .resumen-valor {
+  font-size: clamp(1.4rem, 2vw, 1.7rem);
+  color: #475569;
 }
 .resumen-card--disponible {
   border-left: 5px solid #ffc107;
@@ -605,6 +712,9 @@
     background: linear-gradient(90deg, #f4b400 0%, #ffd54f 50%, #f4b400 100%) !important;
   }
   &.is-empty {
+    background: linear-gradient(90deg, #d93025 0%, #ff6b6b 50%, #d93025 100%) !important;
+  }
+  &.is-none {
     background: linear-gradient(90deg, #9aa7b4 0%, #c5ced8 50%, #9aa7b4 100%) !important;
   }
 }
@@ -935,10 +1045,9 @@ input[type="number"] {
 
 .invoice-payment-head {
   display: flex;
+  flex-direction: column;
   align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.5rem;
-  flex-wrap: wrap;
+  gap: 0.4rem;
   min-width: 0;
 }
 
@@ -948,11 +1057,12 @@ input[type="number"] {
   gap: 0.4rem;
   flex-wrap: wrap;
   min-width: 0;
+  width: 100%;
 }
 
 .invoice-status-dot {
-  width: 1.6rem;
-  height: 1.6rem;
+  width: 1.4rem;
+  height: 1.4rem;
   border-radius: 50%;
   display: inline-flex;
   align-items: center;
@@ -961,7 +1071,7 @@ input[type="number"] {
   color: #fff;
 
   .fas {
-    font-size: 0.8rem;
+    font-size: 0.7rem;
   }
 
   &.bg-warning {
@@ -970,17 +1080,19 @@ input[type="number"] {
 }
 
 .invoice-number {
-  font-size: 1.5rem;
+  font-size: 1.2rem;
   letter-spacing: 0.01em;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .invoice-paid-pill {
-  font-size: 1.2rem;
+  font-size: 0.95rem;
   font-weight: 600;
-  padding: 0.2rem 0.5rem;
+  padding: 0.18rem 0.5rem;
   border-radius: 999px;
   white-space: nowrap;
+  align-self: flex-start;
   background-color: rgba(40, 167, 69, 0.12);
   color: #0f7243;
 
@@ -992,39 +1104,34 @@ input[type="number"] {
 
 .invoice-payment-metrics {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.4rem;
-
-  > .invoice-metric:last-child:nth-child(odd) {
-    grid-column: 1 / -1;
-  }
+  grid-template-columns: 1fr;
+  gap: 0.45rem;
 }
 
 .invoice-metric {
   display: flex;
   flex-direction: column;
-  gap: 0.1rem;
+  gap: 0.15rem;
   min-width: 0;
-  padding: 0.4rem 0.5rem;
+  padding: 0.5rem 0.6rem;
   border-radius: 8px;
   background-color: rgba(255, 255, 255, 0.72);
   border: 1px solid rgba(5, 51, 84, 0.06);
 }
 
 .invoice-metric-label {
-  font-size: 1.7rem;
+  font-size: 0.95rem;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: vars.$text-claro;
 }
 
 .invoice-metric-value {
-  font-size: 2.8rem;
+  font-size: 1.45rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
 
   &.is-success {
     color: vars.$text-color2;
@@ -1062,7 +1169,7 @@ input[type="number"] {
 }
 
 .invoice-progress-label {
-  font-size: 1.4rem;
+  font-size: 1rem;
   color: vars.$text-claro;
   white-space: nowrap;
 }
@@ -1091,7 +1198,7 @@ input[type="number"] {
 .invoice-amount-max {
   display: block;
   text-align: right;
-  font-size: 1.2rem;
+  font-size: 0.95rem;
   color: vars.$text-claro;
   margin-top: 0.2rem;
 }
@@ -1844,7 +1951,84 @@ input[type="number"] {
 }
 
 /* Responsive */
+@media (max-width: 991.98px) {
+  .pagos-form-col {
+    flex: 1 1 auto !important;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .pagos-form-col,
+  .pagos-table-col {
+    height: auto;
+    min-height: 0;
+  }
+
+  .pagos-form-card .card-body,
+  .pagos-table-col {
+    overflow: visible;
+  }
+
+  .pagos-table-col {
+    display: block;
+  }
+
+  .pagos-table-col > .container-fluid:last-child {
+    display: block;
+  }
+
+  .pagos-table-col .table-responsive {
+    flex: none;
+    min-height: 0;
+  }
+
+  .pagos-table thead th {
+    position: static;
+  }
+}
+
 @media (max-width: 768px) {
+  .pagos-content {
+    width: 100%;
+    padding-top: 6rem;
+    padding-left: 0.75rem;
+    padding-right: 0.75rem;
+  }
+
+  .pago-resumen {
+    padding: 0.8rem;
+  }
+
+  .resumen-top {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
+  }
+
+  .resumen-top-title {
+    font-size: 1.15rem;
+  }
+
+  .resumen-chip {
+    font-size: 0.9rem;
+  }
+
+  .pago-resumen-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .resumen-valor {
+    font-size: 1.6rem;
+  }
+
+  .resumen-progreso-info {
+    font-size: 1.1rem;
+  }
+
+  .resumen-progreso-info strong {
+    font-size: 1.15rem;
+  }
+
   .payment-methods, .payment-types {
     flex-direction: column;
   }
@@ -1853,35 +2037,43 @@ input[type="number"] {
     flex: 1 1 100%;
   }
 
-  .pago-resumen {
-    padding: 0.9rem;
-  }
-
-  .resumen-valor {
-    font-size: 2rem;
-  }
-
-  .resumen-progreso-info {
-    font-size: 1.3rem;
-  }
-
-  .resumen-progreso-info strong {
-    font-size: 1.35rem;
-  }
-
   .invoice-payment-metrics {
     grid-template-columns: 1fr;
   }
 
   .invoice-metric-label {
-    font-size: 1.4rem;
+    font-size: 0.9rem;
   }
 
   .invoice-metric-value {
-    font-size: 2.3rem;
+    font-size: 1.3rem;
   }
 
   .distribucion-barra-head {
-    font-size: 1.1rem;
+    font-size: 1rem;
+  }
+
+  .pagos-table-col .table-responsive {
+    border-radius: 10px;
+    padding: 0.25rem;
+  }
+
+  .pagos-table thead th {
+    font-size: 0.8rem;
+    padding: 0.5rem 0.35rem;
+  }
+
+  .pagos-table tbody td {
+    font-size: 0.82rem;
+    padding: 0.5rem 0.35rem;
+  }
+
+  .facturas-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .facturas-toolbar mat-form-field {
+    max-width: none;
   }
 }

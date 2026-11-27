@@ -1010,16 +1010,6 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
       return this.montoPagado !== null && Number(this.montoPagado) > 0;
     }
 
-    /** El monto escrito supera el total de las facturas seleccionadas. */
-    get montoExcedeSeleccionado(): boolean {
-      if (this.selectedCount === 0) {
-        return false;
-      }
-      const pagadoCents = Math.round((Number(this.montoPagado) || 0) * 100);
-      const totalCents = Math.round(this.getTotalSeleccionado() * 100);
-      return pagadoCents > totalCents;
-    }
-
     /** Monto transferido escrito por el cliente. */
     get montoTransferido(): number {
       return this.redondear(Number(this.montoPagado) || 0);
@@ -1035,28 +1025,14 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
       return this.redondear(this.montoACancelar);
     }
 
-    /** Dinero transferido que todavía no tiene facturas seleccionadas. */
-    get montoDisponiblePorTildar(): number {
-      return this.redondear(Math.max(0, this.montoTransferido - this.montoTildado));
+    /** Del monto transferido, cuánto queda pendiente por aplicar. */
+    get montoPendientePorAplicar(): number {
+      return this.redondear(Math.max(0, this.montoTransferido - this.montoAplicado));
     }
 
-    /** Dinero que falta para cubrir todas las facturas seleccionadas. */
-    get montoFaltante(): number {
-      return this.redondear(Math.max(0, this.montoTildado - this.montoTransferido));
-    }
-
-    /** Porcentaje de las facturas seleccionadas cubierto por lo transferido. */
-    get porcentajeCobertura(): number {
-      if (this.montoTildado <= 0) return 0;
-      const cubierto = Math.min(this.montoTransferido, this.montoTildado);
-      return Math.min(100, Math.round((cubierto / this.montoTildado) * 100));
-    }
-
-    /** Clase visual de la barra: verde completa, amarilla parcial, roja vacía. */
-    get claseCobertura(): string {
-      if (this.montoTransferido <= 0) return 'is-empty';
-      if (this.montoTransferido >= this.montoTildado) return 'is-full';
-      return 'is-partial';
+    /** Hay monto transferido sin aplicar a facturas. */
+    get hayPendientePorAplicar(): boolean {
+      return this.montoPendientePorAplicar > 0.009;
     }
 
     /** Porcentaje del monto transferido que ya está aplicado a facturas. */
@@ -1065,9 +1041,17 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
       return Math.min(100, Math.round((this.montoAplicado / this.montoTransferido) * 100));
     }
 
-    /** Porcentaje del monto transferido que queda disponible por tildar. */
-    get porcentajeDisponibleDelTransferido(): number {
+    /** Porcentaje del monto transferido que queda pendiente por aplicar. */
+    get porcentajePendienteDelTransferido(): number {
       return Math.max(0, 100 - this.porcentajeAplicadoDelTransferido);
+    }
+
+    /** Clase visual de la barra según lo aplicado del monto transferido. */
+    get claseAplicacion(): string {
+      if (this.montoTransferido <= 0) return 'is-none';
+      if (!this.hayPendientePorAplicar) return 'is-full';
+      if (this.montoAplicado <= 0) return 'is-empty';
+      return 'is-partial';
     }
 
     trackByKey(_index: number, key: string): string {
@@ -1503,11 +1487,11 @@ onFileSelected(event: Event): void {
       return;
     }
 
-    if (this.montoExcedeSeleccionado) {
+    if (this.hayPendientePorAplicar) {
       Swal.fire(
-        'Error',
-        'El monto pagado supera el total de las facturas seleccionadas. Seleccione más facturas o ajuste el monto.',
-        'error'
+        'Falta aplicar el monto',
+        `Tienes ${this.metodoPagoSeleccionado === 'VES' ? 'Bs' : '$'} ${this.formatearMonto(this.montoPendientePorAplicar)} pendientes por aplicar. Selecciona más facturas o ajusta el monto transferido.`,
+        'warning'
       );
       this.isLoading = false;
       return;
@@ -1599,23 +1583,13 @@ onFileSelected(event: Event): void {
             ${detallesFacturas}
           </div>
 
-          ${this.montoFaltante > 0
-            ? `<div style="margin-top:1rem;padding:.8rem 1rem;background:#fff6f6;border-left:5px solid #dc3545;border-radius:10px;font-size:1.15rem;">
-                 <strong>Falta por cubrir:</strong> ${formatear(this.montoFaltante)}
-               </div>`
-            : ''}
-
-          ${this.montoDisponiblePorTildar > 0
+          ${this.montoPendientePorAplicar > 0
             ? `<div style="margin-top:1rem;padding:.8rem 1rem;background:#fffdf3;border-left:5px solid #ffc107;border-radius:10px;font-size:1.15rem;">
-                 <strong>Disponible por tildar:</strong> ${formatear(this.montoDisponiblePorTildar)}
+                 <strong>Pendiente por aplicar:</strong> ${formatear(this.montoPendientePorAplicar)}
                </div>`
-            : ''}
-
-          ${this.montoFaltante <= 0 && this.montoDisponiblePorTildar <= 0
-            ? `<div style="margin-top:1rem;padding:.8rem 1rem;background:#f2fbf5;border-left:5px solid #198754;border-radius:10px;font-size:1.15rem;">
-                 <strong>Monto completo:</strong> cubre todas las facturas seleccionadas.
-               </div>`
-            : ''}
+            : `<div style="margin-top:1rem;padding:.8rem 1rem;background:#f2fbf5;border-left:5px solid #198754;border-radius:10px;font-size:1.15rem;">
+                 <strong>Monto transferido aplicado en su totalidad.</strong>
+               </div>`}
 
           <p style="margin-top:1rem;margin-bottom:0;font-weight:700;font-size:1.2rem;">
             ¿Confirmas que este es el monto que transferiste?
