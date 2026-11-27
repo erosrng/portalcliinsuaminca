@@ -72,6 +72,8 @@ interface PagoFacturaPreview {
   difc: number;
   /** Retención de IVA descontada del monto a pagar. */
   reteiva: number;
+  /** Neto final de la factura (saldo + difc - ppago - reteiva). */
+  neto: number;
   /** Valores originales de la factura, solo para mostrarlos en la UI. */
   ppagoVisual: number;
   difcVisual: number;
@@ -129,8 +131,6 @@ export class PagosPageComponent implements OnInit, OnDestroy {
   bbvaFechaPago: string = '';
   bbvaGenerando: boolean = false;
   bbvaVerificando: boolean = false;
-  bbvaBotonListo: boolean = false;
-  bbvaModalAbierto: boolean = false;
   bbvaError: string = '';
   bbvaIntentosConsulta: number = 0;
 
@@ -1117,6 +1117,7 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
         difcVisual,
         aplicaDifc,
         reteiva,
+        neto: this.calcularNetoFactura(data),
         montoAPagar,
         // La API actual recibe 'abono' (bruto) y resta ppago. Se envía también
         // montoAPagar para que el backend nuevo use el neto directamente.
@@ -1756,6 +1757,7 @@ private obtenerFacturasBBVA(): BBVAFacturaPayload[] {
     tipo_doc: factura.tipo_doc,
     numero: factura.numero,
     montoAPagar: factura.montoAPagar,
+    neto: factura.neto,
   }));
 }
 
@@ -1796,6 +1798,16 @@ async generarBotonBBVA(): Promise<void> {
   this.bbvaComprobante = null;
   this.bbvaMonto = 0;
 
+  let popup: Window | null = null;
+  if (!this.bbvaProvincialService.bbvaUsarMock) {
+    popup = this.abrirPopupBBVA();
+    if (!popup) {
+      this.bbvaGenerando = false;
+      return;
+    }
+    this.escribirCargandoPopup(popup);
+  }
+
   try {
     const response = await firstValueFrom(
       this.bbvaProvincialService.crearBoton(codCli, facturas)
@@ -1808,9 +1820,9 @@ async generarBotonBBVA(): Promise<void> {
     }
 
     if (generacionId !== this.bbvaGeneracionId) {
-      // El usuario cambió de método mientras se creaba la orden. Se guarda el
-      // comprobante para que pueda verificarlo al volver a BBVA.
+      // El usuario cambió de método mientras se creaba la orden.
       this.guardarComprobanteBBVA(response.comprobante, codCli);
+      if (popup && !popup.closed) popup.close();
       return;
     }
 
@@ -1819,33 +1831,41 @@ async generarBotonBBVA(): Promise<void> {
     this.bbvaMonto = Number(response.monto ?? total);
     this.guardarComprobanteBBVA(response.comprobante, codCli);
 
-    // El formulario oculto se crea antes de mostrar el botón para que el
-    // primer clic siempre encuentre los datos listos.
-    if (!this.bbvaProvincialService.bbvaUsarMock) {
-      this.dibujarBotonBBVA(response.params);
-    }
-
-    this.bbvaBotonListo = true;
-    await this.esperarRenderizado();
-
     if (this.bbvaProvincialService.bbvaUsarMock) {
-      // En modo simulación no se envían datos falsos al banco.
-      this.dibujarBotonSimulado();
       this.bbvaEstado = 'GE';
       this.bbvaMensaje =
         'Modo simulación activo: no se llama a la pasarela del banco. ' +
         'Use el botón de prueba para consultar el estado.';
+      this.iniciarPollingBBVA();
       return;
     }
 
+    if (!popup || popup.closed) {
+      throw new Error(
+        'La ventana de BBVA se cerró antes de completar la orden. ' +
+        'La orden quedó generada; puede verificarla con "Verificar pago".'
+      );
+    }
+
+    this.dibujarBotonBBVA(response.params);
+    const form = document.getElementById('bbvaPayForm') as HTMLFormElement | null;
+    if (!form) {
+      throw new Error('No se pudo preparar el formulario de pago de BBVA.');
+    }
+
+    form.target = 'bbvaPayPopup';
+    form.submit();
+    popup.focus();
+    this.vigilarPopupBBVA(popup);
+
     this.bbvaEstado = 'GE';
-    this.bbvaMensaje = 'Botón generado. Complete el pago en la pasarela del banco.';
+    this.bbvaMensaje = 'Orden generada. Complete el pago en la ventana de BBVA.';
     this.iniciarPollingBBVA();
   } catch (error) {
+    if (popup && !popup.closed) popup.close();
     if (generacionId !== this.bbvaGeneracionId) {
       return;
     }
-    this.bbvaBotonListo = false;
     this.bbvaError = this.mensajeErrorBBVA(
       error,
       'No se pudo generar el botón de pago de BBVA Provincial.'
@@ -1860,6 +1880,59 @@ async generarBotonBBVA(): Promise<void> {
     if (generacionId === this.bbvaGeneracionId) {
       this.bbvaGenerando = false;
     }
+  }
+}
+
+/** Abre el popup vacío con el mensaje de carga. */
+private abrirPopupBBVA(): Window | null {
+  const ancho = 620;
+  const alto = 820;
+  const left = Math.max(0, Math.round((window.screen.width - ancho) / 2));
+  const top = Math.max(0, Math.round((window.screen.height - alto) / 2));
+
+  const popup = window.open(
+    '',
+    'bbvaPayPopup',
+    `popup=yes,width=${ancho},height=${alto},left=${left},top=${top},resizable=yes,scrollbars=yes`
+  );
+
+  if (!popup) {
+    Swal.fire({
+      title: 'Ventana bloqueada',
+      text: 'El navegador bloqueó la ventana de BBVA. Permita las ventanas emergentes para este sitio e intente de nuevo.',
+      icon: 'warning',
+      confirmButtonText: 'Entendido'
+    });
+    return null;
+  }
+
+  return popup;
+}
+
+private escribirCargandoPopup(popup: Window): void {
+  try {
+    popup.document.open();
+    popup.document.write(`<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>BBVA Provincial</title>
+<style>
+  html,body{height:100%;margin:0}
+  body{display:flex;align-items:center;justify-content:center;background:#f8fafc;font-family:Arial,Helvetica,sans-serif;color:#072146}
+  .box{text-align:center}
+  .spinner{width:42px;height:42px;border:4px solid #dbe4ee;border-top-color:#004481;border-radius:50%;animation:g 1s linear infinite;margin:0 auto 18px}
+  h1{font-size:20px;margin:0 0 6px}
+  p{font-size:13px;color:#64748b;margin:0}
+  @keyframes g{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body><div class="box"><div class="spinner"></div><h1>BBVA Provincial</h1><p>Generando la orden de pago...</p></div></body>
+</html>`);
+    popup.document.close();
+  } catch (_) {
+    // Si el navegador no permite escribir en about:blank, el formulario
+    // igualmente reemplazará el contenido al enviarse.
   }
 }
 
@@ -1932,7 +2005,10 @@ private async consultarEstadoBBVA(
 
   try {
     const response = await firstValueFrom(
-      this.bbvaProvincialService.consultarEstado(comprobante)
+      this.bbvaProvincialService.consultarEstado(
+        comprobante,
+        this.bbvaComprobanteCliente || this.codCliActivo || this.authService.getCodCli() || undefined
+      )
     );
 
     // Si el usuario cambió de método o generó otra orden, se descarta la
@@ -1966,7 +2042,6 @@ private async consultarEstadoBBVA(
 
     switch (estado) {
       case 'PA': {
-        this.bbvaModalAbierto = false;
         this.cancelarPollingBBVA();
         this.bbvaIntentosConsulta = 0;
         localStorage.removeItem(this.bbvaStorageKey);
@@ -2117,8 +2192,6 @@ private resetEstadoBBVA(): void {
   this.bbvaReferencia = '';
   this.bbvaFechaPago = '';
   this.bbvaError = '';
-  this.bbvaBotonListo = false;
-  this.bbvaModalAbierto = false;
   this.bbvaGenerando = false;
   this.bbvaVerificando = false;
   this.bbvaIntentosConsulta = 0;
@@ -2179,45 +2252,6 @@ private dibujarBotonBBVA(params: BBVAParametrosBoton): void {
   document.body.appendChild(form);
 }
 
-/** Muestra la confirmación antes de salir a la pasarela del banco. */
-enviarFormularioBBVA(): void {
-  if (!document.getElementById('bbvaPayForm')) return;
-  this.bbvaModalAbierto = true;
-}
-
-/** Abre la pasarela de BBVA en una ventana emergente. */
-continuarPagoBBVA(): void {
-  const form = document.getElementById('bbvaPayForm') as HTMLFormElement | null;
-  if (!form) return;
-
-  const ancho = 620;
-  const alto = 820;
-  const left = Math.max(0, Math.round((window.screen.width - ancho) / 2));
-  const top = Math.max(0, Math.round((window.screen.height - alto) / 2));
-
-  const popup = window.open(
-    '',
-    'bbvaPayPopup',
-    `popup=yes,width=${ancho},height=${alto},left=${left},top=${top},resizable=yes,scrollbars=yes`
-  );
-
-  if (!popup) {
-    Swal.fire({
-      title: 'Ventana bloqueada',
-      text: 'El navegador bloqueó la ventana de BBVA. Permita las ventanas emergentes para este sitio e intente de nuevo.',
-      icon: 'warning',
-      confirmButtonText: 'Entendido'
-    });
-    return;
-  }
-
-  this.bbvaModalAbierto = false;
-  form.target = 'bbvaPayPopup';
-  form.submit();
-  popup.focus();
-  this.vigilarPopupBBVA(popup);
-}
-
 private vigilarPopupBBVA(popup: Window): void {
   this.clearBbvaPopupWatcher();
   this.bbvaPopupWatcher = setInterval(() => {
@@ -2235,30 +2269,6 @@ private clearBbvaPopupWatcher(): void {
     clearInterval(this.bbvaPopupWatcher);
     this.bbvaPopupWatcher = undefined;
   }
-}
-
-cerrarModalBBVA(): void {
-  this.bbvaModalAbierto = false;
-}
-
-/** Botón local para pruebas cuando bbvaUsarMock está activo. */
-private dibujarBotonSimulado(): void {
-  const wrapper = document.getElementById('bbvaBotonWrapper');
-  if (!wrapper) {
-    return;
-  }
-
-  wrapper.innerHTML = '';
-  const boton = document.createElement('button');
-  boton.type = 'button';
-  boton.className = 'btn btn-primary w-100';
-  boton.innerHTML = '<i class="fas fa-university me-2"></i> Simular pago BBVA (modo prueba)';
-  boton.addEventListener('click', () => this.verificarPagoBBVA());
-  wrapper.appendChild(boton);
-}
-
-private esperarRenderizado(): Promise<void> {
-  return new Promise<void>(resolve => setTimeout(resolve, 0));
 }
 
 private mensajeEstadoBBVA(estado?: BBVAEstado): string {

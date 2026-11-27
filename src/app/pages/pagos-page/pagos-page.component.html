@@ -393,7 +393,8 @@
                           <h4 class="section-title">Pago en línea BBVA Provincial</h4>
                           <p class="bbva-intro">
                             <i class="fas fa-lock me-1"></i>
-                            Complete el pago dentro del portal, en la pasarela segura del banco.
+                            Complete el pago en la pasarela segura de BBVA Provincial.
+                            Se abrirá una ventana emergente del banco.
                             No comparta sus claves ni datos bancarios con terceros.
                           </p>
 
@@ -447,25 +448,23 @@
                             <small class="amount-note">Monto total a pagar en el banco</small>
                           </div>
 
-                          <button type="button" class="submit-btn mt-3"
+                          <button type="button" class="bbva-pay-button mt-3"
                             (click)="generarBotonBBVA()"
                             [disabled]="bbvaGenerando || selectedCount === 0 || montoACancelar <= 0">
-                            <i class="fas" [ngClass]="bbvaGenerando ? 'fa-spinner fa-spin' : 'fa-qrcode'"></i>
-                            {{ bbvaGenerando ? 'Generando botón...' : 'Generar botón de pago' }}
-                          </button>
-                          <small class="text-muted d-block mt-2">
-                            Si genera un nuevo botón, el anterior de estas facturas queda invalidado.
-                          </small>
-
-                          <!-- Botón con el estilo oficial de BBVA Provincial -->
-                          <div id="bbvaBotonWrapper" class="bbva-boton-wrapper" *ngIf="bbvaBotonListo">
-                            <button *ngIf="!bbvaUsarMock" type="button" class="bbva-pay-button" (click)="enviarFormularioBBVA()">
+                            <ng-container *ngIf="!bbvaGenerando">
                               <span>Botón de Pagos <strong>BBVA</strong> Provincial</span>
-                            </button>
-                            <small *ngIf="!bbvaUsarMock" class="bbva-pay-note">
-                              Se abrirá la pasarela segura de BBVA Provincial en una ventana emergente.
-                            </small>
-                          </div>
+                            </ng-container>
+                            <ng-container *ngIf="bbvaGenerando">
+                              <i class="fas fa-spinner fa-spin"></i>
+                              <span>Generando orden y abriendo BBVA...</span>
+                            </ng-container>
+                          </button>
+                          <small class="bbva-pay-note">
+                            Se generará la orden y se abrirá la pasarela segura en una ventana emergente.
+                          </small>
+                          <small class="text-muted d-block mt-2">
+                            Si vuelve a generar, la orden anterior de estas facturas queda invalidada.
+                          </small>
 
                           <div class="bbva-estado" *ngIf="bbvaComprobante">
                             <div *ngIf="bbvaEstado === 'PA'">
@@ -775,51 +774,6 @@
 
             </div>
         </div>
-</div>
-
-<!-- Confirmación antes de salir a la pasarela de BBVA -->
-<div class="bbva-modal" [class.is-open]="bbvaModalAbierto">
-  <div class="bbva-modal-card bbva-modal-card--confirm">
-    <div class="bbva-modal-head">
-      <img src="assets/images/bbva-provincial.png" alt="BBVA Provincial" class="bbva-modal-logo">
-      <div class="bbva-modal-title">
-        <strong>Pago en línea</strong>
-        <span>BBVA Provincial</span>
-      </div>
-      <button type="button" class="bbva-modal-close" (click)="cerrarModalBBVA()" aria-label="Cerrar">
-        <i class="fas fa-times"></i>
-      </button>
-    </div>
-
-    <div class="bbva-modal-body bbva-modal-body--confirm">
-      <i class="fas fa-shield-alt bbva-confirm-icon"></i>
-      <h3>Continuar con BBVA Provincial</h3>
-      <p>
-        BBVA abrirá su pasarela segura en una ventana emergente.
-        Permita las ventanas emergentes para este sitio.
-      </p>
-
-      <div class="bbva-confirm-amount">
-        <span>Monto a pagar</span>
-        <strong>Bs {{ formatearMonto(bbvaMonto || montoACancelar) }}</strong>
-      </div>
-
-      <small>
-        <i class="fas fa-info-circle"></i>
-        Al terminar, vuelve al portal. El estado del pago se actualizará automáticamente.
-      </small>
-    </div>
-
-    <div class="bbva-modal-foot bbva-modal-foot--confirm">
-      <button type="button" class="btn btn-outline-secondary" (click)="cerrarModalBBVA()">
-        Cancelar
-      </button>
-      <button type="button" class="btn btn-primary bbva-continue-button" (click)="continuarPagoBBVA()">
-        Continuar a BBVA
-        <i class="fas fa-arrow-right ms-1"></i>
-      </button>
-    </div>
-  </div>
 </div>
 
 <app-footer></app-footer>

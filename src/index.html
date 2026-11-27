@@ -26,5 +26,61 @@
   <!-- <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script> -->
   <!-- <script src="./assets/datatables/datatables.min.js"></script> -->
 
+  <!--
+    Verifica si el index.html del servidor ya apunta a otro main-*.js.
+    Si hay una versión nueva, recarga con un query distinto para saltar caché.
+    Así los clientes que dejan el portal abierto toman el siguiente despliegue.
+  -->
+  <script>
+    (function () {
+      var reloadKey = 'portalcli-version-reload';
+
+      function mainFile(src) {
+        var match = (src || '').match(/main-[^/?#]+\.js/);
+        return match ? match[0] : '';
+      }
+
+      function currentMain() {
+        var script = document.querySelector('script[src*="main-"]');
+        return script ? script.getAttribute('src') : '';
+      }
+
+      function checkVersion() {
+        var actual = mainFile(currentMain());
+        if (!actual) return;
+
+        fetch('index.html?cachebust=' + Date.now(), { cache: 'no-store' })
+          .then(function (response) {
+            return response.ok ? response.text() : '';
+          })
+          .then(function (html) {
+            if (!html) return;
+
+            var match = html.match(/src="([^"]*main-[^"]*\.js)"/);
+            var siguiente = mainFile(match && match[1]);
+            if (!siguiente || siguiente === actual) return;
+
+            try {
+              if (sessionStorage.getItem(reloadKey) === siguiente) return;
+              sessionStorage.setItem(reloadKey, siguiente);
+            } catch (e) {}
+
+            var url = new URL(window.location.href);
+            url.searchParams.set('v', Date.now().toString());
+            window.location.replace(url.toString());
+          })
+          .catch(function () {});
+      }
+
+      setInterval(checkVersion, 60000);
+      window.addEventListener('focus', checkVersion);
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'visible') checkVersion();
+      });
+      window.addEventListener('load', function () {
+        setTimeout(checkVersion, 3000);
+      });
+    })();
+  </script>
 </body>
 </html>
