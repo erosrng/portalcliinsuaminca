@@ -44,6 +44,8 @@ export interface BBVAFacturaPayload {
   tipo_doc: string;
   numero: string;
   montoAPagar: number;
+  /** Neto final de la factura (incluye retención si aplica). */
+  neto?: number;
 }
 
 /**
@@ -58,7 +60,7 @@ export interface BBVAFacturaPayload {
  * El frontend únicamente reenvía los parámetros que recibe del ERP.
  */
 export const BBVA_CONFIG = {
-  // Temporal: el pago en línea BBVA aún no está habilitado en producción.
+  // El pago en línea BBVA queda oculto hasta que se habilite en producción.
   bbvaHabilitado: false,
   bbvaUsarMock: false,
   rutaCrearBoton: 'portalcli/crear_boton_bbva',
@@ -100,6 +102,12 @@ export class BbvaProvincialService {
         `facturas[${index}][montoAPagar]`,
         Number(factura.montoAPagar).toFixed(2)
       );
+      if (factura.neto !== undefined) {
+        formData.append(
+          `facturas[${index}][neto]`,
+          Number(factura.neto).toFixed(2)
+        );
+      }
     });
 
     if (telefono) {
@@ -116,13 +124,16 @@ export class BbvaProvincialService {
   }
 
   /** Consulta el estado de la orden creada (GE, EP, PA, RE, CA, ER, AN). */
-  consultarEstado(comprobante: string): Observable<BBVAEstadoResponse> {
+  consultarEstado(comprobante: string, codCli?: string): Observable<BBVAEstadoResponse> {
     if (this.bbvaUsarMock) {
       return this.consultarEstadoMock(comprobante);
     }
 
     const formData = new FormData();
     formData.append('comprobante', comprobante);
+    if (codCli) {
+      formData.append('codCli', codCli);
+    }
 
     return this.http.post<BBVAEstadoResponse>(
       `${API_URLINTER}${BBVA_CONFIG.rutaEstadoBoton}`,
