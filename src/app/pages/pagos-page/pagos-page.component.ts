@@ -164,10 +164,8 @@ export class PagosPageComponent implements OnInit, OnDestroy {
   facturasACancelarVisual: string = '';
   montoACancelar: number = 0;
   montoACancelard: number = 0;
-  /** Monto que el cliente indica que pagó/transfirió. Se sugiere con el total seleccionado. */
+  /** Monto que el cliente indica que pagó/transfirió. No se llena automáticamente. */
   montoPagado: number | null = null;
-  /** true cuando el cliente ya editó el monto manualmente. */
-  private montoPagadoManual = false;
   pagoPreview: PagoFacturaPreview[] = [];
 
   isResponsiveMode: boolean = false;
@@ -649,7 +647,6 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
         this.monto = 0;
         this.montoACancelar=0;
         this.montoPagado = null;
-        this.montoPagadoManual = false;
         this.pagoPreview = [];
     }
 
@@ -737,7 +734,6 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
 
     this.montoACancelar = 0;
     this.montoPagado = null;
-    this.montoPagadoManual = false;
     this.pagoPreview = [];
 
     this.archivoComprobante = null;
@@ -753,7 +749,6 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
     this.montoACancelar = 0;
     this.montoACancelard = 0;
     this.montoPagado = null;
-    this.montoPagadoManual = false;
     this.pagoPreview = [];
     this.facturasACancelar = '';
     this.facturasACancelarVisual = '';
@@ -928,20 +923,13 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
     this.updatePagedPagos();
     const clavesSeleccionadas = this.getSelectedKeys();
     if (clavesSeleccionadas.length === 0) {
-      this.montoPagado = null;
-      this.montoPagadoManual = false;
+      // Se conserva el monto transferido aunque no queden facturas tildadas.
       this.actualizarMonto();
       this.actualizarFacturasACancelar();
       return;
     }
 
-    // Mientras el cliente no edite el monto, se sugiere el total seleccionado.
-    // Así al marcar facturas ve de inmediato cuánto debería pagar y cómo se
-    // distribuiría; puede cambiarlo si transfirió menos.
-    if (!this.montoPagadoManual) {
-      this.montoPagado = this.getTotalSeleccionado();
-    }
-
+    // El monto transferido NO se llena automáticamente: lo escribe el cliente.
     this.distribuirMontoEntreFacturas();
   }
 
@@ -1022,19 +1010,6 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
       return this.montoPagado !== null && Number(this.montoPagado) > 0;
     }
 
-    /** Diferencia entre el total seleccionado y lo que el cliente dice que pagó. */
-    get saldoRestanteSeleccionado(): number {
-      return this.redondear(
-        Math.max(0, this.getTotalSeleccionado() - (Number(this.montoPagado) || 0))
-      );
-    }
-
-    get mostrarSaldoRestante(): boolean {
-      return this.selectedCount > 0 &&
-        this.montoPagadoIngresado &&
-        this.saldoRestanteSeleccionado > 0;
-    }
-
     /** El monto escrito supera el total de las facturas seleccionadas. */
     get montoExcedeSeleccionado(): boolean {
       if (this.selectedCount === 0) {
@@ -1043,6 +1018,56 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
       const pagadoCents = Math.round((Number(this.montoPagado) || 0) * 100);
       const totalCents = Math.round(this.getTotalSeleccionado() * 100);
       return pagadoCents > totalCents;
+    }
+
+    /** Monto transferido escrito por el cliente. */
+    get montoTransferido(): number {
+      return this.redondear(Number(this.montoPagado) || 0);
+    }
+
+    /** Total de las facturas seleccionadas, solo como referencia. */
+    get montoTildado(): number {
+      return this.getTotalSeleccionado();
+    }
+
+    /** Parte del monto transferido que ya se aplicó a las facturas. */
+    get montoAplicado(): number {
+      return this.redondear(this.montoACancelar);
+    }
+
+    /** Dinero transferido que todavía no tiene facturas seleccionadas. */
+    get montoDisponiblePorTildar(): number {
+      return this.redondear(Math.max(0, this.montoTransferido - this.montoTildado));
+    }
+
+    /** Dinero que falta para cubrir todas las facturas seleccionadas. */
+    get montoFaltante(): number {
+      return this.redondear(Math.max(0, this.montoTildado - this.montoTransferido));
+    }
+
+    /** Porcentaje de las facturas seleccionadas cubierto por lo transferido. */
+    get porcentajeCobertura(): number {
+      if (this.montoTildado <= 0) return 0;
+      const cubierto = Math.min(this.montoTransferido, this.montoTildado);
+      return Math.min(100, Math.round((cubierto / this.montoTildado) * 100));
+    }
+
+    /** Clase visual de la barra: verde completa, amarilla parcial, roja vacía. */
+    get claseCobertura(): string {
+      if (this.montoTransferido <= 0) return 'is-empty';
+      if (this.montoTransferido >= this.montoTildado) return 'is-full';
+      return 'is-partial';
+    }
+
+    /** Porcentaje del monto transferido que ya está aplicado a facturas. */
+    get porcentajeAplicadoDelTransferido(): number {
+      if (this.montoTransferido <= 0) return 0;
+      return Math.min(100, Math.round((this.montoAplicado / this.montoTransferido) * 100));
+    }
+
+    /** Porcentaje del monto transferido que queda disponible por tildar. */
+    get porcentajeDisponibleDelTransferido(): number {
+      return Math.max(0, 100 - this.porcentajeAplicadoDelTransferido);
     }
 
     trackByKey(_index: number, key: string): string {
@@ -1133,7 +1158,6 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
 
     /** El cliente escribió el monto pagado; se distribuye entre las facturas. */
     onMontoPagadoChange(): void {
-      this.montoPagadoManual = Number(this.montoPagado) > 0;
       this.distribuirMontoEntreFacturas();
     }
 
@@ -1557,21 +1581,45 @@ onFileSelected(event: Event): void {
 
     return await Swal.fire({
       title: '¿Este es el monto que transferiste?',
+      width: 'min(680px, 92vw)',
       html: `
-        <div class="text-left">
-          <p style="font-size: 1.4rem; margin-bottom: 0.5rem;">
-            Monto transferido: <strong>${montoFormateado}</strong>
-          </p>
-          <p class="mb-2">Se abonará en las siguientes facturas:</p>
-          <div class="mt-2" style="max-height: 200px; overflow-y: auto; background: #f8f9fa; padding: 10px; border-radius: 5px;">
+        <div style="text-align:left;font-size:1.15rem;">
+          <div style="text-align:center;margin-bottom:1rem;">
+            <div style="font-size:1rem;text-transform:uppercase;letter-spacing:.08em;color:#6c757d;">Monto transferido</div>
+            <div style="font-size:2.6rem;font-weight:800;color:#1a237e;line-height:1.1;">${montoFormateado}</div>
+          </div>
+
+          <div style="display:flex;justify-content:space-between;gap:1rem;padding:.75rem 1rem;background:#f8f9fa;border-radius:10px;margin-bottom:1rem;font-size:1.15rem;">
+            <span>Total tildado</span>
+            <strong>${totalSeleccionadoFormateado}</strong>
+          </div>
+
+          <p style="font-weight:700;margin-bottom:.5rem;font-size:1.15rem;">Se abonará en estas facturas:</p>
+          <div style="max-height:220px;overflow-y:auto;background:#f8f9fa;padding:12px;border-radius:10px;font-size:1.15rem;">
             ${detallesFacturas}
           </div>
-          <p class="mt-2 mb-0">
-            Total de las facturas seleccionadas: <strong>${totalSeleccionadoFormateado}</strong>
-          </p>
-          ${montoPagado < totalSeleccionado
-            ? '<p class="text-muted mt-1 mb-0">El resto del total seleccionado quedará pendiente.</p>'
+
+          ${this.montoFaltante > 0
+            ? `<div style="margin-top:1rem;padding:.8rem 1rem;background:#fff6f6;border-left:5px solid #dc3545;border-radius:10px;font-size:1.15rem;">
+                 <strong>Falta por cubrir:</strong> ${formatear(this.montoFaltante)}
+               </div>`
             : ''}
+
+          ${this.montoDisponiblePorTildar > 0
+            ? `<div style="margin-top:1rem;padding:.8rem 1rem;background:#fffdf3;border-left:5px solid #ffc107;border-radius:10px;font-size:1.15rem;">
+                 <strong>Disponible por tildar:</strong> ${formatear(this.montoDisponiblePorTildar)}
+               </div>`
+            : ''}
+
+          ${this.montoFaltante <= 0 && this.montoDisponiblePorTildar <= 0
+            ? `<div style="margin-top:1rem;padding:.8rem 1rem;background:#f2fbf5;border-left:5px solid #198754;border-radius:10px;font-size:1.15rem;">
+                 <strong>Monto completo:</strong> cubre todas las facturas seleccionadas.
+               </div>`
+            : ''}
+
+          <p style="margin-top:1rem;margin-bottom:0;font-weight:700;font-size:1.2rem;">
+            ¿Confirmas que este es el monto que transferiste?
+          </p>
         </div>
       `,
       icon: 'question',

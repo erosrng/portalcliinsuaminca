@@ -8,7 +8,7 @@
             <header class="pagos__header">
                 <h1 class="ofertas-title pagos__title">Reporte de Pagos</h1>
               </header>
-            <div class="d-flex flex-column flex-lg-row mt-1" style="gap: 20px;">
+            <div class="d-flex flex-column flex-lg-row mt-1 pagos-layout-row" style="gap: 20px;">
 
                 <div class="pagos-form-col" style="flex: 0 0 350px; min-width: 320px;">
                   <div class="card pagos-form-card">
@@ -125,12 +125,6 @@
                               </div>
                             </div>
                           </div>
-                          
-                          <!-- Nota importante -->
-                          <div class="account-note mt-4">
-                            <i class="fas fa-info-circle text-danger"></i>
-                            <span class="text-danger"> Verifique cuidadosamente los datos antes de realizar la transferencia.</span>
-                          </div>
                         </div>
 
                         <!-- Monto que el cliente transfirió -->
@@ -149,26 +143,130 @@
                                  inputmode="decimal"
                                  required
                                  placeholder="Ingrese el monto transferido">
-                          <small class="amount-note">
-                            Este es el monto sugerido según las facturas seleccionadas.
-                            Si transferiste menos, cámbialo antes de confirmar.
+                          <small class="amount-note amount-note--transferido">
+                            Escribe el monto que transferiste.
                           </small>
-                          <small class="amount-note" *ngIf="selectedCount > 0">
-                            Total de facturas seleccionadas:
-                            <strong>Bs {{ formatearMonto(getTotalSeleccionado()) }}</strong>
-                          </small>
-                          <small class="amount-note" *ngIf="mostrarSaldoRestante">
-                            Saldo restante de las facturas seleccionadas:
-                            <strong>Bs {{ formatearMonto(saldoRestanteSeleccionado) }}</strong>
-                          </small>
-                          <small class="amount-note text-danger" *ngIf="montoExcedeSeleccionado">
-                            El monto transferido supera el total de las facturas seleccionadas
-                            (Bs {{ formatearMonto(getTotalSeleccionado()) }}).
-                            Seleccione más facturas o ajuste el monto.
-                          </small>
-                          <small class="amount-note" *ngIf="selectedCount > 0 && !montoPagadoIngresado">
-                            Escriba el monto transferido para ver cómo se distribuye.
-                          </small>
+                        </div>
+
+                        <!-- Resumen: monto tildado vs monto transferido -->
+                        <div class="pago-resumen" *ngIf="selectedCount > 0">
+                          <div class="resumen-top">
+                            <div class="resumen-top-title">
+                              <i class="fas fa-chart-pie"></i>
+                              <span>Resumen del pago</span>
+                            </div>
+                            <span class="resumen-chip" [ngClass]="claseCobertura">
+                              <i class="fas"
+                                 [ngClass]="claseCobertura === 'is-full'
+                                   ? 'fa-check-circle'
+                                   : (claseCobertura === 'is-partial' ? 'fa-adjust' : 'fa-circle-exclamation')"></i>
+                              {{ claseCobertura === 'is-full'
+                                ? 'Cubierto'
+                                : (claseCobertura === 'is-partial' ? 'Parcial' : 'Sin monto') }}
+                            </span>
+                          </div>
+
+                          <div class="pago-resumen-grid">
+                            <div class="resumen-card resumen-card--tildado">
+                              <span class="resumen-label">
+                                <i class="fas fa-file-invoice-dollar me-1"></i>
+                                Monto tildado
+                              </span>
+                              <span class="resumen-valor">
+                                {{ metodoPagoSeleccionado === 'VES' ? 'Bs' : '$' }}
+                                {{ formatearMonto(montoTildado) }}
+                              </span>
+                              <small>Referencia: {{ selectedCount }} {{ selectedCount === 1 ? 'factura' : 'facturas' }}</small>
+                            </div>
+
+                            <div class="resumen-card resumen-card--aplicado" *ngIf="montoPagadoIngresado">
+                              <span class="resumen-label">
+                                <i class="fas fa-check-double me-1"></i>
+                                Aplicado a facturas
+                              </span>
+                              <span class="resumen-valor">
+                                {{ metodoPagoSeleccionado === 'VES' ? 'Bs' : '$' }}
+                                {{ formatearMonto(montoAplicado) }}
+                              </span>
+                              <small>De lo que transferiste</small>
+                            </div>
+
+                            <div class="resumen-card resumen-card--disponible" *ngIf="montoDisponiblePorTildar > 0">
+                              <span class="resumen-label">
+                                <i class="fas fa-wallet me-1"></i>
+                                Disponible por tildar
+                              </span>
+                              <span class="resumen-valor">
+                                {{ metodoPagoSeleccionado === 'VES' ? 'Bs' : '$' }}
+                                {{ formatearMonto(montoDisponiblePorTildar) }}
+                              </span>
+                              <small>Selecciona más facturas para aplicarlo</small>
+                            </div>
+
+                            <div class="resumen-card resumen-card--faltante" *ngIf="montoPagadoIngresado && montoFaltante > 0">
+                              <span class="resumen-label">
+                                <i class="fas fa-triangle-exclamation me-1"></i>
+                                Falta por cubrir
+                              </span>
+                              <span class="resumen-valor">
+                                {{ metodoPagoSeleccionado === 'VES' ? 'Bs' : '$' }}
+                                {{ formatearMonto(montoFaltante) }}
+                              </span>
+                              <small>De las facturas seleccionadas</small>
+                            </div>
+                          </div>
+
+                          <div class="resumen-hint" *ngIf="!montoPagadoIngresado">
+                            <i class="fas fa-arrow-up"></i>
+                            Escribe el monto transferido para ver cuánto se aplica a las facturas.
+                          </div>
+
+                          <div class="resumen-progreso" *ngIf="montoPagadoIngresado">
+                            <div class="resumen-progreso-head">
+                              <span><i class="fas fa-gauge-high me-1"></i> Cobertura de facturas</span>
+                              <strong>{{ porcentajeCobertura }}%</strong>
+                            </div>
+                            <div class="progress progress-modern">
+                              <div class="progress-bar"
+                                   [ngClass]="claseCobertura"
+                                   [style.width]="porcentajeCobertura + '%'"></div>
+                            </div>
+                            <div class="resumen-progreso-info">
+                              <span>{{ porcentajeCobertura }}% de las facturas seleccionadas cubiertas</span>
+                              <strong *ngIf="montoDisponiblePorTildar > 0" class="text-warning">
+                                Te quedan {{ metodoPagoSeleccionado === 'VES' ? 'Bs' : '$' }}
+                                {{ formatearMonto(montoDisponiblePorTildar) }} disponibles para tildar más facturas.
+                              </strong>
+                              <strong *ngIf="montoFaltante > 0" class="text-danger">
+                                Faltan {{ metodoPagoSeleccionado === 'VES' ? 'Bs' : '$' }}
+                                {{ formatearMonto(montoFaltante) }} para cubrir todas las facturas seleccionadas.
+                              </strong>
+                              <strong *ngIf="montoDisponiblePorTildar <= 0 && montoFaltante <= 0" class="text-success">
+                                Todo el monto transferido está aplicado.
+                              </strong>
+                            </div>
+                          </div>
+
+                          <div class="distribucion-barra" *ngIf="montoPagadoIngresado && montoTransferido > 0">
+                            <div class="distribucion-barra-head">
+                              <span>
+                                <i class="fas fa-circle-check me-1"></i>
+                                Aplicado: {{ metodoPagoSeleccionado === 'VES' ? 'Bs' : '$' }}
+                                {{ formatearMonto(montoAplicado) }}
+                              </span>
+                              <span *ngIf="montoDisponiblePorTildar > 0">
+                                <i class="fas fa-wallet me-1"></i>
+                                Por aplicar: {{ metodoPagoSeleccionado === 'VES' ? 'Bs' : '$' }}
+                                {{ formatearMonto(montoDisponiblePorTildar) }}
+                              </span>
+                            </div>
+                            <div class="barra-stack">
+                              <div class="barra-stack-aplicado"
+                                   [style.width]="porcentajeAplicadoDelTransferido + '%'"></div>
+                              <div class="barra-stack-disponible"
+                                   [style.width]="porcentajeDisponibleDelTransferido + '%'"></div>
+                            </div>
+                          </div>
                         </div>
 
                                   
@@ -178,13 +276,6 @@
           <span class="selected-invoices-count">
             {{ selectedCount }} {{ selectedCount === 1 ? 'factura' : 'facturas' }}
           </span>
-        </div>
-
-        <div class="alert alert-info py-2 mt-2 mb-3" *ngIf="ndpendiActivo">
-          <i class="fas fa-info-circle me-1"></i>
-          Cliente con <strong>indexación pendiente (ndpendi = S)</strong>:
-          el <strong>pronto pago</strong> y la <strong>diferencia cambiaria</strong>
-          se muestran como referencia, pero <strong>no se aplican</strong> al pago.
         </div>
 
         <div *ngFor="let key of getSelectedKeys(); trackBy: trackByKey" class="invoice-payment-row"
@@ -206,10 +297,6 @@
               <strong class="invoice-number">
                 {{ selectedRowsMap[key].data.tipo_doc }}-{{ selectedRowsMap[key].data.numero | numeroFacturaVisual }}
               </strong>
-              <span class="badge bg-secondary ms-2" *ngIf="ndpendiActivo"
-                    title="ndpendi = S: pronto pago y diferencia cambiaria no se aplican">
-                ndpendi: sin ppago/d/cambio
-              </span>
             </div>
             <span class="invoice-paid-pill" [ngClass]="{ 'is-partial': !isFacturaPagadaCompleta(key) }">
               {{ getPorcentajePagado(key) }}% pagado
@@ -281,61 +368,6 @@
                                     placeholder="Listado de facturas a cancelar"
                                     [value]="facturasACancelarVisual" name="facturas" readonly></textarea>
                         </div>
-
-                        <!-- Vista previa técnica: exactamente lo que recibe el API -->
-                        <details class="pago-preview" *ngIf="selectedCount > 0 && montoACancelar > 0">
-                          <summary>
-                            <span><i class="fas fa-code me-1"></i> Ver lo que se enviará al API</span>
-                            <span class="pago-preview-total">Bs {{ formatearMonto(montoACancelar) }}</span>
-                          </summary>
-                          <div class="table-responsive mt-2">
-                            <table class="table table-sm align-middle pago-preview-table">
-                              <thead>
-                                <tr>
-                                  <th>Factura</th>
-                                  <th class="text-end">Saldo</th>
-                                  <th class="text-end">Ret/IVA</th>
-                                  <th class="text-end">P. pago</th>
-                                  <th class="text-end">D/cambio</th>
-                                  <th class="text-end">Monto a pagar</th>
-                                  <th class="text-end">Abono API</th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                <tr *ngFor="let f of pagoPreview; trackBy: trackByPreview">
-                                  <td>{{ f.tipo_doc }}-{{ f.numero | numeroFacturaVisual }}</td>
-                                  <td class="text-end">{{ formatearMonto(f.saldo) }}</td>
-                                  <td class="text-end">{{ formatearMonto(f.reteiva) }}</td>
-                                  <td class="text-end">
-                                    {{ formatearMonto(f.ppagoVisual) }}
-                                    <span class="badge bg-secondary ms-1" *ngIf="!f.aplicaPpago">No aplica</span>
-                                  </td>
-                                  <td class="text-end">
-                                    {{ formatearMonto(f.difcVisual) }}
-                                    <span class="badge bg-secondary ms-1" *ngIf="!f.aplicaDifc">No aplica</span>
-                                  </td>
-                                  <td class="text-end fw-bold">{{ formatearMonto(f.montoAPagar) }}</td>
-                                  <td class="text-end">{{ formatearMonto(f.abono) }}</td>
-                                </tr>
-                              </tbody>
-                              <tfoot>
-                                <tr>
-                                  <th colspan="5" class="text-end">Total</th>
-                                  <th class="text-end">{{ formatearMonto(montoACancelar) }}</th>
-                                  <th></th>
-                                </tr>
-                              </tfoot>
-                            </table>
-                          </div>
-                          <small class="text-muted d-block mt-1">
-                            <strong>Monto a pagar</strong> es el neto final.
-                            <strong>Abono API</strong> = monto a pagar + pronto pago aplicado.
-                            La <strong>Ret/IVA</strong> se descuenta cuando el cliente es agente de retención.
-                            En BBVA solo se envía <strong>montoAPagar</strong>.
-                            En pago parcial el backend recalcula <strong>ppago = 0</strong> y prorratea el <strong>dcambio</strong>.
-                            Con <strong>ndpendi = S</strong> el pronto pago y la diferencia cambiaria se muestran solo como referencia y <strong>no se aplican</strong>.
-                          </small>
-                        </details>
 
                         <!-- ================= PAGO EN LÍNEA BBVA PROVINCIAL ================= -->
                         <div class="bbva-panel" *ngIf="esPagoBBVA">
@@ -558,51 +590,12 @@
                           </div>
                         </div>
 
-                        <div class="col-md-3">
-                          <div *ngIf="clienteData?.ndpendi === 'S'" class="indexacion-standalone">
-
-                            <div class="card mb-2 indexacion-card">
-                            <div class="card-body py-3">
-                              <h4 class="card-title">Indexación Pendiente</h4>
-                              <p class="mb-0">D/Cambio no aplica en el pago</p>
-                            </div>
-                          </div>
-                          </div>
-                        </div>
-
                         <div class="col-md-4">
                           <app-clicard></app-clicard>
                         </div>
                       </div>
                     </div>
 
-                    <div class="mb-3" *ngIf="fechaTransferencia"
-                        [ngStyle]="{
-                            'background-color': (deudaTotalAbsoluta > 0) ? '#fff5f5' : '#f0fff4',
-                            'border-left': (deudaTotalAbsoluta > 0) ? '5px solid #e53e3e' : '5px solid #38a169'
-                        }"
-                        style="border-radius: 6px; padding: 12px 16px; transition: all 0.3s ease;">
-                      
-                      <div class="row align-items-center">
-                        <div class="col">
-                          <span class="text-uppercase fw-bold" 
-                                [ngStyle]="{'color': (deudaTotalAbsoluta > 0) ? '#c53030' : '#2f855a'}"
-                                style="font-size: 0.65rem; letter-spacing: 1.2px; display: block;">
-                            {{ (deudaTotalAbsoluta > 0) ? 'Saldo Pendiente Total' : 'Sin Deuda Pendiente' }}
-                          </span>
-                          
-                          <h4 class="mb-0 fw-bold" style="color: #2d3748; font-size: 1.6rem; line-height: 1.2;">
-                            <span [ngStyle]="{'color': (deudaTotalAbsoluta > 0) ? '#e53e3e' : '#38a169'}" 
-                                  style="font-size: 1rem; margin-right: 2px;">$</span>{{ formatearMonto(deudaTotalAbsoluta) }}
-                          </h4>
-                        </div>
-                        
-                        <div class="col-auto">
-                          <i [class]="(deudaTotalAbsoluta > 0) ? 'fas fa-exclamation-circle text-danger' : 'fas fa-check-circle text-success'" 
-                            style="font-size: 1.2rem; opacity: 0.6;"></i>
-                        </div>
-                      </div>
-                    </div>
 
 
                     <div class="container-fluid w-100 mt-4">
