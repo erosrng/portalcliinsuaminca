@@ -712,7 +712,7 @@
                                   </div>
                                 </td>
                               </tr>
-                              <tr *ngFor="let row of pagedPagos; let i = index" 
+                              <tr *ngFor="let row of pagedPagos; let i = index; trackBy: trackByPago" 
                                 [ngClass]="{'table-primary': row.selected, 'fila-sin-retencion': noTieneRetencion(row), 'fila-vencida': row.dias > 0}" 
                                 class="pagos-row">
                               <td class="align-middle text-center">

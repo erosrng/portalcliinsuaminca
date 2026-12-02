@@ -910,6 +910,7 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
 
     const factura = this.selectedRowsMap[rowId];
     factura.selected = !factura.selected;
+    row.selected = factura.selected;
 
     if (factura.selected) {
       // El monto se asigna automáticamente al distribuir el monto global.
@@ -920,7 +921,12 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
       factura.montoAPagarD = 0;
     }
 
-    this.updatePagedPagos();
+    // No se reconstruye la página: solo se actualiza el estado de la fila.
+    // Reconstruirla con el traductor activo hacía que el navegador saltara.
+    this.updateSelectedCount();
+    if (this.showSelectedOnly) {
+      this.filterSelectedRows();
+    }
     const clavesSeleccionadas = this.getSelectedKeys();
     if (clavesSeleccionadas.length === 0) {
       // Se conserva el monto transferido aunque no queden facturas tildadas.
@@ -1056,6 +1062,11 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
 
     trackByKey(_index: number, key: string): string {
       return key;
+    }
+
+    /** Mantiene las filas de la tabla estables al filtrar u ordenar. */
+    trackByPago(_index: number, row: any): string {
+      return this.getRowId(row);
     }
 
     trackByPreview(_index: number, factura: PagoFacturaPreview): string {
@@ -2031,7 +2042,7 @@ private async consultarEstadoBBVA(
       ? (String(response.estado).toUpperCase() as BBVAEstado)
       : null;
     this.bbvaEstado = estado;
-    this.bbvaMensaje = response.mensaje || this.mensajeEstadoBBVA(estado ?? undefined);
+    this.bbvaMensaje = response.mensaje || response.error || this.mensajeEstadoBBVA(estado ?? undefined);
     this.bbvaReferencia = response.referencia || '';
     this.bbvaFechaPago = response.fecha_pago || '';
     this.bbvaError = '';
