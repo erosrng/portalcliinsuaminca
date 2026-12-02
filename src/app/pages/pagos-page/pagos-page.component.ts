@@ -1066,7 +1066,9 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
 
     /** Mantiene las filas de la tabla estables al filtrar u ordenar. */
     trackByPago(_index: number, row: any): string {
-      return this.getRowId(row);
+      // No usar `this` aquí: Angular invoca el trackBy sin el contexto del
+      // componente y lanzaba "this.getRowId is not a function".
+      return `${row?.tipo_doc ?? ''}-${row?.numero ?? ''}`;
     }
 
     trackByPreview(_index: number, factura: PagoFacturaPreview): string {
