@@ -37,6 +37,7 @@ export interface BBVAEstadoResponse {
   monto?: number | string;
   verificado?: string;
   mensaje?: string;
+  error?: string;
 }
 
 /** Factura que se envía al endpoint crear_boton_bbva. */
