@@ -717,9 +717,8 @@
                                 class="pagos-row">
                               <td class="align-middle text-center">
                                 <mat-checkbox 
-                                  [(ngModel)]="row.selected" 
-                                  (change)="toggleRowSelection(row)"
-                                  [disabled]="!esPagoBBVA && !row.selected && noTieneRetencion(row)">
+                                  [checked]="row.selected" 
+                                  (change)="toggleRowSelection(row, $event.checked)">
                                 </mat-checkbox>
                                   
                                   <!-- Indicador visual para estado de retención - SOLO si NO es exento -->

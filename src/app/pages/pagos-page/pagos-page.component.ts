@@ -80,7 +80,7 @@ interface PagoFacturaPreview {
   aplicaPpago: boolean;
   aplicaDifc: boolean;
   montoAPagar: number;
-  /** Monto bruto legado para la API actual: montoAPagar + ppago. */
+  /** Monto bruto legado del contrato anterior: montoAPagar + ppago. */
   abono: number;
 }
 
@@ -877,9 +877,15 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
   }
 
   //CUANDO SELECCIONAMOS UNA FILA
-  toggleRowSelection(row: any): void {
+  toggleRowSelection(row: any, checked?: boolean): void {
+    // El estado nuevo viene del evento del checkbox. No se debe volver a
+    // invertir aqui: con [(ngModel)] Angular ya actualizaba row.selected y el
+    // toggle manual dejaba el checkbox y selectedRowsMap desincronizados,
+    // sobre todo despues de buscar/filtrar la tabla.
+    const nuevoEstado = (checked === undefined) ? !row.selected : checked;
+
     if (!this.clienteData || Object.keys(this.clienteData).length === 0) {
-      row.selected = !row.selected;
+      row.selected = !nuevoEstado;
       Swal.fire('Atención', 'Espere a que se carguen los datos del cliente antes de seleccionar facturas.', 'info');
       return;
     }
@@ -887,39 +893,91 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
     // El flujo BBVA asigna la fecha internamente (hoy); el flujo manual exige
     // que el cliente seleccione la fecha antes de las facturas.
     if (!this.esPagoBBVA && (!this.fechaTransferencia || !this.fechaTransferenciaTexto)) {
-      row.selected = !row.selected;
+      row.selected = !nuevoEstado;
       Swal.fire('Atención', 'Debe seleccionar la fecha del pago antes de seleccionar facturas', 'warning');
       return;
     }
 
     if (this.noTieneRetencion(row)) {
       this.mostrarAlertaSinRetencion(row);
-      row.selected = !row.selected;
+      row.selected = false;
+      this.updateSelectedCount();
+      this.actualizarMonto();
+      this.actualizarFacturasACancelar();
       return;
     }
 
     const rowId = this.getRowId(row);
+    const data = this.mapearFacturaData(row);
+    const neto = this.calcularNetoFactura(data);
+
+    // Una factura cuyo saldo queda en 0 por pronto pago o retención no se
+    // puede incluir en una transferencia. Antes se marcaba y el resumen
+    // quedaba en "1 factura / Bs 0,00", que parecía que el check no hacía nada.
+    if (nuevoEstado && neto <= 0) {
+      const saldo = this.redondear(Number(data.saldo) || 0);
+      const ppago = this.ndpendiActivo ? 0 : this.redondear(Number(data.ppago) || 0);
+      const difc = this.ndpendiActivo ? 0 : this.redondear(Number(data.difc) || 0);
+      const reteiva = this.calcularReteivaFactura(data);
+
+      delete this.selectedRowsMap[rowId];
+      row.selected = false;
+      this.updateSelectedCount();
+      this.actualizarMonto();
+      this.actualizarFacturasACancelar();
+
+      const filas = [
+        `<tr><td>Saldo</td><td style="text-align:right"><strong>Bs ${this.formatearMonto(saldo)}</strong></td></tr>`,
+      ];
+      if (ppago > 0) {
+        filas.push(`<tr><td>Pronto pago</td><td style="text-align:right;color:#b45309"><strong>- Bs ${this.formatearMonto(ppago)}</strong></td></tr>`);
+      }
+      if (difc > 0) {
+        filas.push(`<tr><td>Diferencia cambiaria</td><td style="text-align:right"><strong>+ Bs ${this.formatearMonto(difc)}</strong></td></tr>`);
+      }
+      if (reteiva > 0) {
+        filas.push(`<tr><td>Retención IVA</td><td style="text-align:right;color:#b45309"><strong>- Bs ${this.formatearMonto(reteiva)}</strong></td></tr>`);
+      }
+      filas.push(`<tr><td><strong>Neto a transferir</strong></td><td style="text-align:right"><strong>Bs 0,00</strong></td></tr>`);
+
+      Swal.fire({
+        title: 'Factura sin monto a pagar',
+        html: `<div style="text-align:left">
+          <p>La factura <strong>${row.tipo_doc}-${formatearNumeroFacturaVisual(row.numero)}</strong>
+          no tiene monto para transferir después de aplicar pronto pago o retención.</p>
+          <table style="width:100%;border-collapse:collapse;margin:12px 0">${filas.join('')}</table>
+          <p style="margin-bottom:0">No se puede incluir en este pago. Si corresponde a un pronto pago o retención,
+          debe procesarse por el flujo interno, no por una transferencia.</p>
+        </div>`,
+        icon: 'info',
+        confirmButtonText: 'Entendido',
+        confirmButtonColor: '#1a237e'
+      });
+      return;
+    }
+
     if (!this.selectedRowsMap[rowId]) {
       this.selectedRowsMap[rowId] = {
         selected: false,
-        data: this.mapearFacturaData(row),
+        data: data,
         montoAPagar: 0,
         montoAPagarD: 0,
       };
     }
 
     const factura = this.selectedRowsMap[rowId];
-    factura.selected = !factura.selected;
-    row.selected = factura.selected;
 
-    if (factura.selected) {
-      // El monto se asigna automáticamente al distribuir el monto global.
-      factura.montoAPagar = 0;
-      factura.montoAPagarD = 0;
-    } else {
-      factura.montoAPagar = 0;
-      factura.montoAPagarD = 0;
-    }
+    // Refrescar siempre los datos desde la fila visible. Si la factura ya
+    // estaba en selectedRowsMap de una busqueda/filtro anterior, se quedaba
+    // con saldo/ppago/difc viejos y el resumen podia calcular 0.
+    factura.data = data;
+    factura.selected = nuevoEstado;
+    row.selected = nuevoEstado;
+
+    // Al cambiar la seleccion se reinicia el reparto; el monto transferido se
+    // vuelve a distribuir en distribuirMontoEntreFacturas().
+    factura.montoAPagar = 0;
+    factura.montoAPagarD = 0;
 
     // No se reconstruye la página: solo se actualiza el estado de la fila.
     // Reconstruirla con el traductor activo hacía que el navegador saltara.
@@ -1154,6 +1212,43 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
         });
     }
 
+    /**
+     * Detalle con el mismo contrato que pccli: se envía el abono completo de
+     * cada factura seleccionada (saldo + difc - ppago - reteiva), no el monto
+     * distribuido. El API replica la inserción de _pre_pccli_insert.
+     */
+    private agregarDetallePccli(formData: FormData, facturasFallback: PagoFacturaPayload[] = []): void {
+      const claves = this.getSelectedKeys();
+      const keys = claves.length > 0 ? claves : facturasFallback.map(f => f.key);
+
+      keys.forEach((key, index) => {
+        const item = this.selectedRowsMap[key];
+        if (!item) return;
+
+        const data = item.data;
+        const saldo = this.redondear(Number(data.saldo) || 0);
+        const monto = this.redondear(Number(data.monto) || 0);
+        const ppago = this.redondear(Number(data.ppago) || 0);
+        const difc = this.redondear(Number(data.difc) || 0);
+        const reteiva = this.calcularReteivaFactura(data);
+        const abonoPccli = this.redondear(saldo + difc - ppago - reteiva);
+        const montoAPagar = this.redondear(item.montoAPagar);
+
+        formData.append(`facturas[${index}][tipo_doc]`, data.tipo_doc);
+        formData.append(`facturas[${index}][numero]`, data.numero);
+        formData.append(`facturas[${index}][monto]`, monto.toFixed(2));
+        formData.append(`facturas[${index}][montoAPagar]`, montoAPagar.toFixed(2));
+        formData.append(`facturas[${index}][saldo]`, saldo.toFixed(2));
+        formData.append(`facturas[${index}][abono]`, abonoPccli.toFixed(2));
+        formData.append(`facturas[${index}][ppago]`, ppago.toFixed(2));
+        formData.append(`facturas[${index}][difc]`, difc.toFixed(2));
+        formData.append(`facturas[${index}][reteiva]`, reteiva.toFixed(2));
+        formData.append(`facturas[${index}][cdolar]`, String(Number(data.cdolar) || 1));
+        formData.append(`facturas[${index}][preabono]`, String(Number(data.preabono) || 0));
+        formData.append(`facturas[${index}][priori]`, 'S');
+      });
+    }
+
     /** El cliente escribió el monto pagado; se distribuye entre las facturas. */
     onMontoPagadoChange(): void {
       this.distribuirMontoEntreFacturas();
@@ -1228,12 +1323,28 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
     }
     this.pagedPagos = filtered.map(row => {
       const rowId = this.getRowId(row);
+      const entry = this.selectedRowsMap[rowId];
+
+      // Mantener frescos los datos de las facturas ya seleccionadas cuando
+      // se busca, filtra, pagina u ordena. Sin esto el resumen podia seguir
+      // usando el saldo/ppago de una carga anterior.
+      if (entry) {
+        entry.data = this.mapearFacturaData(row);
+      }
+
       return {
         ...row,
-        selected: this.selectedRowsMap[rowId]?.selected || false
+        selected: entry?.selected || false
       };
     });
     this.filterSelectedRows(false);
+
+    // Si habia un monto transferido y los datos de las facturas cambiaron,
+    // volver a repartirlo para que el resumen y el servicio enviado al API
+    // sigan coincidiendo con los saldos actuales.
+    if (this.montoPagadoIngresado && this.getSelectedKeys().length > 0) {
+      this.distribuirMontoEntreFacturas();
+    }
   }
 
   toggleShowSelectedOnly(event: MatCheckboxChange) {
@@ -1631,10 +1742,22 @@ onFileSelected(event: Event): void {
   formData.append('monto', this.montoACancelar.toFixed(2));
   formData.append('montod', this.montoACancelard.toFixed(2));
 
+  // Contrato compatible con pccli: monto recibido + abono completo por factura.
+  formData.append('modo_pccli', 'S');
+  formData.append('servicio', this.montoACancelar.toFixed(2));
+  formData.append('cambiod', this.metodoPagoSeleccionado === 'USD' ? this.montoTransferido.toFixed(2) : '0.00');
+  formData.append('percepcion', '0');
+  formData.append('multip', 'N');
+  formData.append('descua', '0.00');
+  formData.append('tipo_doc', 'AB');
+  formData.append('fpago', 'NC');
+  formData.append('pedido', '');
+
   // Datos del banco si existe cuenta seleccionada
   if (this.cuentaSeleccionada) {
     formData.append('codigo_banco', this.cuentaSeleccionada.codbanc);
     formData.append('banco', this.cuentaSeleccionada.banco);
+    formData.append('bancocli', this.cuentaSeleccionada.banco);
     formData.append('cuenta', this.cuentaSeleccionada.numcuent);
   }
 
@@ -1646,24 +1769,9 @@ onFileSelected(event: Event): void {
   formData.append('tipo_pago', this.tipoPagoSeleccionado);
   formData.append('moneda', this.metodoPagoSeleccionado);
 
-  // Detalle de cada factura. Se envían dos vistas del mismo monto:
-  // - montoAPagar: neto final (contrato nuevo del ERP).
-  // - abono: bruto legado que la API actual usa para restar ppago.
-  facturasSeleccionadas.forEach((factura, index) => {
-    formData.append(`facturas[${index}][tipo_doc]`, factura.tipo_doc);
-    formData.append(`facturas[${index}][numero]`, factura.numero);
-    formData.append(`facturas[${index}][monto]`, factura.monto.toFixed(2));
-    formData.append(`facturas[${index}][montoAPagar]`, factura.montoAPagar.toFixed(2));
-    formData.append(`facturas[${index}][abono]`, factura.abono.toFixed(2));
-    formData.append(`facturas[${index}][ppago]`, factura.ppago.toFixed(2));
-    // Con indexación pendiente (ndpendi='S') el backend maneja la diferencia
-    // cambiaria; el frontend no debe imponerla.
-    if (!this.ndpendiActivo) {
-      formData.append(`facturas[${index}][difc]`, factura.difc.toFixed(2));
-    }
-    formData.append(`facturas[${index}][cdolar]`, factura.cdolar.toString());
-    formData.append(`facturas[${index}][preabono]`, factura.preabono.toString());
-  });
+  // Detalle con el mismo contrato que pccli: abono completo por factura.
+  // El API recalcula ppago/difc/reteiva desde smov y actualiza smov/itgecli.
+  this.agregarDetallePccli(formData, facturasSeleccionadas);
 
   const headers = new HttpHeaders({
     'X-Auth-Token': `${token}`
