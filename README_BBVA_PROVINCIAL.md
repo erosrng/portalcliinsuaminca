@@ -118,12 +118,10 @@ secreto. El monto que se envía por factura es el `montoAPagar` exacto
 El método se habilita por entorno, no con un valor fijo en el servicio:
 
 ```ts
-// src/environments/environment.ts (build por defecto)
-// Activo en este checkout para que la opción aparezca en el portal local.
-// Para ocultar BBVA en un release, cambiar a false.
+// src/environments/environment.ts (build por defecto / release)
 export const environment = {
-  production: false,
-  bbvaHabilitado: true,
+  production: true,
+  bbvaHabilitado: false,
 };
 
 // src/environments/environment.practice.ts (build de práctica)
@@ -147,12 +145,12 @@ export const BBVA_CONFIG = {
 Compilación:
 
 ```bash
-npx ng build                            # build por defecto: BBVA visible
+npx ng build                            # release: BBVA oculto
 npx ng build --configuration practice   # práctica: BBVA visible
 ```
 
-Para ocultar BBVA en un release, cambiar `environment.ts` a
-`bbvaHabilitado: false` y volver a compilar.
+El build por defecto deja BBVA oculto. Para habilitarlo en un release,
+cambiar `environment.ts` a `bbvaHabilitado: true` y volver a compilar.
 
 Con Docker:
 
