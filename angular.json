@@ -64,6 +64,15 @@
               "optimization": false,
               "extractLicenses": false,
               "sourceMap": true
+            },
+            "practice": {
+              "fileReplacements": [
+                {
+                  "replace": "src/environments/environment.ts",
+                  "with": "src/environments/environment.practice.ts"
+                }
+              ],
+              "outputHashing": "all"
             }
           },
           "defaultConfiguration": "production"

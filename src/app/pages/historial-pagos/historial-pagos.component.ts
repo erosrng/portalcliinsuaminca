@@ -113,16 +113,7 @@ export class HistorialPagosComponent implements OnInit {
   esPagoBBVA(element: PagoHistorial | null | undefined): boolean {
     if (!element) return false;
 
-    const tieneOrigen =
-      element.origen !== undefined &&
-      element.origen !== null &&
-      element.origen !== '';
-    const tieneVerificacion =
-      element.verificado !== undefined &&
-      element.verificado !== null &&
-      element.verificado !== '';
-
-    return tieneOrigen || tieneVerificacion || !!element.refbanco;
+    return String(element.origen ?? '').toUpperCase() === 'BTN' || !!element.refbanco;
   }
 
   estaVerificadoPorBanco(element: PagoHistorial | null | undefined): boolean {

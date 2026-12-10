@@ -2330,7 +2330,7 @@ private guardarComprobanteBBVA(comprobante: string, codCli: string): void {
  * Dibuja el botón de pago sin depender de los JS del banco.
  *
  * El instructivo de BBVA indica que el botón recibe los parámetros
- * parametro1..parametro5, apikey, firma y opcion. La firma HMAC se calcula en
+ * parametro1..parametro5, apikey y firma. La firma HMAC se calcula en
  * el ERP; acá solo se construye el formulario que abre la pasarela.
  */
 private dibujarBotonBBVA(params: BBVAParametrosBoton): void {
@@ -2348,6 +2348,11 @@ private dibujarBotonBBVA(params: BBVAParametrosBoton): void {
   form.style.display = 'none';
 
   const campos: Record<string, string> = {
+    // Contrato explícito del botón: cédula, comprobante corto y monto.
+    cedula: params.cedula,
+    comprobante: params.comprobante ?? params.factura,
+    monto: params.monto,
+    // Parámetros históricos del botón Provincial.
     parametro1: params.cedula,
     parametro2: params.monto,
     parametro3: params.campo,
@@ -2355,7 +2360,8 @@ private dibujarBotonBBVA(params: BBVAParametrosBoton): void {
     parametro5: params.descripcion,
     apikey: params.apikey,
     firma: params.firma,
-    opcion: String(params.opcion ?? 1),
+    // El "1" es el argumento de la función oficial del botón, no un campo
+    // del formulario POST. No se envía como `opcion`.
   };
 
   // Algunas versiones de la pasarela usan apiKey/API_KEY en lugar de apikey.

@@ -4,7 +4,9 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm install --force
 COPY . .
-RUN npm run build --prod
+# production = BBVA oculto; practice = BBVA visible (environment.practice.ts)
+ARG BUILD_CONFIGURATION=production
+RUN npm run build -- --configuration ${BUILD_CONFIGURATION}
 
 # Stage 2: Serve the built application with Nginx
 FROM nginx:alpine

@@ -54,7 +54,8 @@ puede eliminar cuando termine la integración.
 `bpago` es la **orden de pago** que se crea cuando el cliente genera el botón,
 antes de pagar. Guarda:
 
-- el `comprobante` de 16 dígitos que el banco exige como `parametro4`;
+- el `comprobante` de 11 caracteres que usa el banco para el botón y la
+  consulta;
 - el cliente, cédula, teléfono, monto, moneda y tasa;
 - el campo dinámico (`parametro3`) y la descripción (`parametro5`);
 - el estado (`GE`, `EP`, `PA`, `RE`, `CA`, `ER`, `AN`);
@@ -106,30 +107,66 @@ en C, no es parte del pago. El total para dejar las tres facturas en cero es
 
 Ambas peticiones llevan el header `X-Auth-Token` con `authService.getToken()`.
 
-**Seguridad:** la firma HMAC, el `apikey` y el secreto del banco se calculan y
-viven únicamente en el ERP. El frontend solo reenvía los parámetros que devuelve
-el backend. El monto que se envía por factura es el `montoAPagar` exacto
+**Seguridad:** la firma HMAC y el `BBVA_SECRETO` se calculan y viven únicamente
+en el ERP. El `BBVA_APIKEY` sí se reenvía al formulario del banco porque el
+protocolo del botón lo exige. El frontend no calcula firmas ni conoce el
+secreto. El monto que se envía por factura es el `montoAPagar` exacto
 (no `saldo + difc`).
 
 ## Configuración
 
-La configuración está en `src/app/services/bbva-provincial.service.ts`:
+El método se habilita por entorno, no con un valor fijo en el servicio:
+
+```ts
+// src/environments/environment.ts (build por defecto)
+// Activo en este checkout para que la opción aparezca en el portal local.
+// Para ocultar BBVA en un release, cambiar a false.
+export const environment = {
+  production: false,
+  bbvaHabilitado: true,
+};
+
+// src/environments/environment.practice.ts (build de práctica)
+export const environment = {
+  production: false,
+  bbvaHabilitado: true,
+};
+```
+
+`src/app/services/bbva-provincial.service.ts` toma el flag de `environment`:
 
 ```ts
 export const BBVA_CONFIG = {
-  bbvaHabilitado: true,   // muestra u oculta el método en la UI
-  bbvaUsarMock: false,    // true = respuestas simuladas sin backend
+  bbvaHabilitado: environment.bbvaHabilitado,
+  bbvaUsarMock: false,
   rutaCrearBoton: 'portalcli/crear_boton_bbva',
   rutaEstadoBoton: 'portalcli/estado_boton_bbva',
 };
+```
+
+Compilación:
+
+```bash
+npx ng build                            # build por defecto: BBVA visible
+npx ng build --configuration practice   # práctica: BBVA visible
+```
+
+Para ocultar BBVA en un release, cambiar `environment.ts` a
+`bbvaHabilitado: false` y volver a compilar.
+
+Con Docker:
+
+```bash
+docker build -t portal-produccion .
+docker build --build-arg BUILD_CONFIGURATION=practice -t portal-practica .
 ```
 
 - **Backend listo:** `bbvaUsarMock: false` y `bbvaHabilitado: true`.
 - **Desarrollo sin backend:** `bbvaUsarMock: true`. El mock devuelve primero
   `EP` y en la segunda consulta `PA`; en pantalla aparece un botón local
   “Simular pago BBVA (modo prueba)”.
-- **Método deshabilitado:** `bbvaHabilitado: false`; el resto del flujo manual
-  sigue funcionando igual.
+- **Método deshabilitado:** cambiar `environment.ts` a
+  `bbvaHabilitado: false` y recompilar; el resto del flujo manual sigue igual.
 
 En el ERP, las credenciales y URLs del banco se administran desde la tabla
 `valores` (grupo `BBVA`), sin archivos de configuración adicionales:
@@ -141,8 +178,37 @@ BBVA_URL_BOTON
 BBVA_URL_CONSULTA
 ```
 
-La librería `Bbva_provincial.php` las lee directamente. Si no existen, las crea
-vacías para que se puedan completar desde el módulo de Valores del ERP.
+La librería `Bbva_provincial.php` las lee directamente de `valores`. Si no
+existen, las crea vacías para que se puedan completar desde el módulo de Valores
+del ERP. No se carga `assets/bbva_test/bbva_config.php`: las credenciales no
+deben vivir en el webroot.
+
+## Seguridad
+
+- El `BBVA_SECRETO` nunca se envía al navegador ni se escribe en logs.
+- `BBVA_APIKEY` sí viaja en el formulario del botón porque el banco lo exige;
+  no es un secreto criptográfico, pero se trata como dato sensible.
+- `bpagolog` guarda el request de consulta con `apiKey` y `firma` redactados.
+- `api/valores/get` está bloqueado para que un cliente autenticado no pueda
+  leer la tabla `valores` por el endpoint genérico.
+- `assets/bbva_test/` queda bloqueado por `.htaccess`; se recomienda eliminarlo
+  después de la puesta en marcha.
+- Los endpoints `crear_boton_bbva`, `estado_boton_bbva` e `historial_pagos`
+  validan que el `codCli` pertenezca al cliente autenticado o a su grupo.
+
+### Interruptores iniciales
+
+Para las primeras pruebas dejar:
+
+```text
+BBVA_AUTO_CIERRE  = N
+BBVA_BECU_VIRTUAL = N
+```
+
+Así el pago crea `gecli`/`itgecli`/`gecliprio` y se cierra manualmente, sin
+crear una fila virtual en `becu`. Si más adelante se quiere cierre automático,
+probar primero el cierre manual y luego poner ambos en `S`; `auto_cierre()`
+exige una fila de `becu` y falla si `BBVA_BECU_VIRTUAL = N`.
 
 ## Botón sin JavaScript del banco
 
@@ -153,12 +219,17 @@ calcula la firma HMAC y entrega estos parámetros:
 parametro1  cédula
 parametro2  monto
 parametro3  campo dinámico
-parametro4  comprobante de 16 dígitos
+parametro4  comprobante de 11 caracteres (mismo valor para botón y consulta)
 parametro5  descripción
 apikey
 firma
-opcion
 ```
+
+El `1` del ejemplo del banco es el argumento `opcion` de `btp10271_boton`,
+no un campo del formulario POST.
+
+También se envían los alias explícitos `cedula`, `comprobante` (máximo 11) y
+`monto`, que es el contrato que confirmó el banco para el botón.
 
 El frontend arma un `<form method="post" action="{url}">` con esos valores y un
 botón con el estilo del instructivo de BBVA: fondo `#004481`, texto blanco
@@ -217,11 +288,15 @@ el ERP y puede conciliarse desde el historial.
 
 ## Historial de pagos
 
-Si `historial_pagos` devuelve `verificado`, `origen` o `refbanco`:
+`historial_pagos` devuelve:
 
-- `verificado === 'S'` muestra **Confirmado por el banco**.
-- Cualquier otro valor muestra **Pendiente**.
-- `refbanco` se muestra como referencia del banco.
+- `verificado`: `S` si el banco confirmó el pago.
+- `origen`: `BTN` para el botón BBVA, `WEB` para pagos manuales del portal.
+- `refbanco`: referencia del banco tomada de `bpago.referencia`.
+
+En la tabla, el badge “Confirmado por el banco” se muestra solo para pagos con
+`origen = 'BTN'` o con `refbanco`; los pagos manuales conservan su estado
+`Pendiente/Conciliado` normal.
 
 ## Pruebas sugeridas
 
@@ -255,6 +330,15 @@ valores; el de producción ya los tiene.
 Revisar que `BBVA_APIKEY` y `BBVA_SECRETO` sean los del ambiente correcto
 (Calidad o Producción), que no tengan espacios al final y que las URLs
 `BBVA_URL_BOTON` / `BBVA_URL_CONSULTA` correspondan al mismo ambiente.
+
+### El botón del banco responde HTTP 403 “Algo salió mal”
+
+La URL del botón (`BBVA_URL_BOTON`) puede estar restringida por IP o por
+sesión de comercio. Síntoma típico: la consulta (`BBVA_URL_CONSULTA`) responde
+`Data no encontrada` con la firma correcta, pero un GET o POST al botón devuelve
+403 con la IP del servidor. Hay que pedir a BBVA que autorice la IP del servidor
+de práctica/producción y probar desde un navegador autorizado. No es un error de
+firma si la consulta funciona.
 
 ### La API de consulta responde “Data no encontrada”
 
