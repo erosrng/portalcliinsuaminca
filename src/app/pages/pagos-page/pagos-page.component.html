@@ -696,13 +696,14 @@
                               <th scope="col" class="align-middle" (click)="sortData({ active: 'monto_dolar', direction: sortColumn === 'monto_dolar' && sortDirection === 'asc' ? 'desc' : 'asc' })">Monto $ <i [class]="getSortIcon('monto_dolar')"></i></th>
                               <th scope="col" class="align-middle" (click)="sortData({ active: 'saldo_dolar', direction: sortColumn === 'saldo_dolar' && sortDirection === 'asc' ? 'desc' : 'asc' })">Saldo $ <i [class]="getSortIcon('saldo_dolar')"></i></th>
                               <th scope="col" class="align-middle" (click)="sortData({ active: 'preabono', direction: sortColumn === 'mfactura' && sortDirection === 'asc' ? 'desc' : 'asc' })">M.fact <i [class]="getSortIcon('mfactura')"></i></th>
+                              <th scope="col" class="align-middle text-center">PDF</th>
                             </tr>
                             
                           </thead>
                           <tbody>
                             <!-- <tr *ngFor="let row of pagedPagos; let i = index" [ngClass]="{'table-primary': row.selected}"> -->
                               <tr *ngIf="pagedPagos.length === 0">
-                                <td colspan="17" class="text-center py-4" style="background-color: #939394;">
+                                <td colspan="18" class="text-center py-4" style="background-color: #939394;">
                                   <div class="d-flex flex-column align-items-center">
                                     <span class="text-muted" style="font-weight: 500;">
                                       {{ esPagoBBVA
@@ -761,6 +762,18 @@
                               <td class="align-middle">{{ portalcliLogicaService.formatCurrency(((row.codigo === 'DFCAC' || !(row.cdolar > 0)) ? (row.montod || 0) : (row.monto / row.cdolar))) }}</td>
                               <td class="align-middle">{{ portalcliLogicaService.formatCurrency(((row.codigo === 'DFCAC' || !(row.cdolar > 0)) ? (row.saldod || 0) : ((row.saldo) / row.cdolar))) }}</td>
                               <td class="align-middle">{{ row.mfactura }}</td>
+                              <td class="align-middle text-center">
+                                <button type="button"
+                                        class="pdf-download-btn"
+                                        [disabled]="!tienePdfFactura(row)"
+                                        [attr.aria-label]="tienePdfFactura(row)
+                                          ? 'Descargar factura ' + row.tipo_doc + '-' + (row.numero | numeroFacturaVisual) + ' en PDF'
+                                          : 'PDF no disponible para esta factura'"
+                                        [title]="tienePdfFactura(row) ? 'Descargar factura en PDF' : 'PDF no disponible para esta factura'"
+                                        (click)="descargarFacturaPDF(row); $event.stopPropagation()">
+                                  <i class="fa-solid fa-file-pdf" aria-hidden="true"></i>
+                                </button>
+                              </td>
                             </tr>
                           </tbody>
                         </table>

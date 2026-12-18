@@ -340,6 +340,46 @@
   background: #f2f7ff;
 }
 
+.pdf-download-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  border: 1px solid rgba(15, 114, 67, 0.3);
+  border-radius: 8px;
+  background: #fff;
+  color: vars.$text-color2;
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 160ms ease-out, border-color 160ms ease-out,
+    color 160ms ease-out, transform 120ms ease-out;
+
+  &:hover:not(:disabled) {
+    background-color: vars.$text-color2;
+    border-color: vars.$text-color2;
+    color: #fff;
+  }
+
+  &:active:not(:disabled) {
+    transform: scale(0.95);
+  }
+
+  &:focus-visible {
+    outline: 2px solid vars.$principal-color;
+    outline-offset: 2px;
+  }
+
+  &:disabled {
+    background: #f8fafc;
+    border-color: #e3e9f0;
+    color: #b8c0c8;
+    cursor: not-allowed;
+  }
+}
+
 /* Paginador: más cómodo y con las opciones de tamaño visibles */
 .pagos-table-col mat-paginator {
   background: #fff;

@@ -10,8 +10,7 @@ import { MatSort, Sort } from '@angular/material/sort';
 import { MatCheckboxModule, MatCheckboxChange } from '@angular/material/checkbox';
 import { AuthService } from './../../auth.service';
 import { PortalcliLogicaService } from './../../services/portalcli-logica.service';
-import { API_URL } from './../../app.config';
-import { API_URLINTER } from './../../app.config';
+import { API_URL, API_URLINTER, PROTEO_URL_ALONEINTER } from './../../app.config';
 
 import { MatDatepickerModule } from '@angular/material/datepicker';
 import { MatNativeDateModule } from '@angular/material/core'; // O MatLuxonDateModule si usas Luxon
@@ -173,7 +172,7 @@ export class PagosPageComponent implements OnInit, OnDestroy {
   displayedColumns: string[] = [
     'select', 'documento', 'emision', 'entregado', 'vence', 'dias',
     'monto', 'impuesto', 'reteiva', 'saldo', 'ppago', 'difc',
-    'cdolar', 'monto_dolar', 'saldo_dolar', 'mfactura'
+    'cdolar', 'monto_dolar', 'saldo_dolar', 'mfactura', 'pdf'
   ];
 
   @ViewChild(MatSort) sort: MatSort = new MatSort();
@@ -874,6 +873,25 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
   //Guarda al momento de seleccionar fila
   getRowId(row: any): string {
     return `${row.tipo_doc}-${row.numero}`;
+  }
+
+  /** true si la fila tiene el id de sfac necesario para generar su factura. */
+  tienePdfFactura(row: any): boolean {
+    const sfacId = Number(row?.sfacid);
+    return Number.isFinite(sfacId) && sfacId > 0;
+  }
+
+  /**
+   * Descarga el PDF de la factura desde el generador de formatos interno,
+   * igual que sfac.php: formatos/descargar/FACTURA/{id de sfac}.
+   */
+  descargarFacturaPDF(row: any): void {
+    const sfacId = Number(row?.sfacid);
+    if (!Number.isFinite(sfacId) || sfacId <= 0) {
+      Swal.fire('PDF no disponible', 'Esta factura no tiene un PDF disponible para descargar.', 'info');
+      return;
+    }
+    window.location.href = `${PROTEO_URL_ALONEINTER}formatos/descargar/FACTURA/${sfacId}`;
   }
 
   //CUANDO SELECCIONAMOS UNA FILA
