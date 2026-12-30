@@ -323,13 +323,25 @@ getFacturasSeleccionadasTexto(): string {
           reportProgress: true,
           observe: 'events'
       }).subscribe({
-          next: (event: any) => {
+          next: async (event: any) => {
               if (event.type === 1) {
                   if (event.total) {
                       this.uploadProgress = Math.round((100 * event.loaded) / event.total);
                   }
               } else if (event.type === 4) {
                   if (event.body.status) {
+                      if (!event.body.data?.comprobante && this.comprobanteFile) {
+                          // Si el API no guardó el PDF en la creación, se intenta por
+                          // el endpoint independiente de comprobante de retención.
+                          const comprobante = await this.subirComprobanteRetencion(
+                            this.numeroComprobante.trim(),
+                            codCli ?? ''
+                          );
+                          if (!comprobante.ok) {
+                              this.mostrarAdvertenciaComprobante(comprobante.error || 'error desconocido');
+                              return;
+                          }
+                      }
                       this.handleSuccessResponse(event.body);
                   } else {
                       this.handleErrorResponse(event.body);
@@ -372,55 +384,104 @@ getFacturasSeleccionadasTexto(): string {
   this.uploadProgress = 0;
   this.uploadError = null;
 
-  const formData = new FormData();
   const token = this.authService.getToken();
-  const codCli = this.authService.getCodCli();
+  const codCli = this.authService.getCodCli() ?? '';
+  const nrocomp = this.numeroComprobante.trim();
 
-  // Datos comunes al comprobante
-  formData.append('cod_cli', codCli ?? '');
-  formData.append('nrocomp', this.numeroComprobante.trim());
-  formData.append('fechacomp', fechaFormateada);
-  formData.append('total_rt', this.totalSeleccionado.toString());
+  // El API pierde los arreglos anidados (facturas[...]) en multipart/form-data;
+  // por eso la creación se envía URL-encoded y el PDF se sube después.
+  const campos: Record<string, string> = {
+    cod_cli: codCli,
+    nrocomp,
+    fechacomp: fechaFormateada,
+    total_rt: this.totalSeleccionado.toString()
+  };
 
-  // Enviamos el array de facturas seleccionadas
   this.retencionesSeleccionadas.forEach((ret, index) => {
-    formData.append(`facturas[${index}][transac]`, ret.transac);
-    formData.append(`facturas[${index}][numero]`, ret.numero);
-    formData.append(`facturas[${index}][monto]`, ret.rt);
-    formData.append(`facturas[${index}][tipo]`, ret.tipo);
+    campos[`facturas[${index}][transac]`] = ret.transac;
+    campos[`facturas[${index}][numero]`] = ret.numero;
+    campos[`facturas[${index}][monto]`] = ret.rt;
+    campos[`facturas[${index}][tipo]`] = ret.tipo;
   });
 
-  // El archivo único para todas las facturas
-  formData.append('comprobante', this.comprobanteFile, this.comprobanteFile.name);
-
-  const headers = new HttpHeaders({ 'X-Auth-Token': `${token}` });
-  
-  // Usaremos un endpoint nuevo para procesar el array, o el mismo si lo adaptas
+  const body = this.serializarFormulario(campos);
+  const headers = new HttpHeaders({
+    'X-Auth-Token': `${token}`,
+    'Content-Type': 'application/x-www-form-urlencoded'
+  });
   const apiUrl = `${API_URLINTER}portalcli/crear_retencion_multiple`;
 
-  this.http.post<any>(apiUrl, formData, {
-    headers: headers,
-    reportProgress: true,
-    observe: 'events'
-  }).subscribe({
-    next: (event: any) => {
-      if (event.type === 1 && event.total) {
-        this.uploadProgress = Math.round((100 * event.loaded) / event.total);
-      } else if (event.type === 4) {
-        if (event.body.status) {
-          this.handleSuccessResponse(event.body);
-          this.deseleccionarTodo(); // Limpiamos después de éxito
-        } else {
-          this.handleErrorResponse(event.body);
-        }
+  this.http.post<any>(apiUrl, body, { headers }).subscribe({
+    next: async (response: any) => {
+      if (!response?.status) {
+        this.handleErrorResponse(response || {});
+        return;
       }
+
+      const comprobante = await this.subirComprobanteRetencion(nrocomp, codCli);
+      if (!comprobante.ok) {
+        this.mostrarAdvertenciaComprobante(comprobante.error || 'error desconocido');
+        this.deseleccionarTodo();
+        return;
+      }
+
+      this.handleSuccessResponse(response);
+      this.deseleccionarTodo(); // Limpiamos después de éxito
     },
-    error: (error) => {
+    error: () => {
       this.isUploading = false;
       this.uploadError = 'Error de conexión. Intente nuevamente.';
     }
   });
 }
+
+  private serializarFormulario(campos: Record<string, string>): string {
+    return Object.keys(campos)
+      .map(key => `${encodeURIComponent(key)}=${encodeURIComponent(campos[key] ?? '')}`)
+      .join('&');
+  }
+
+  private subirComprobanteRetencion(nrocomp: string, codCli: string): Promise<{ ok: boolean; error?: string }> {
+    if (!this.comprobanteFile) return Promise.resolve({ ok: true });
+
+    const formData = new FormData();
+    const token = this.authService.getToken();
+    formData.append('nrocomp', nrocomp);
+    formData.append('cod_cli', codCli);
+    formData.append('comprobante', this.comprobanteFile, this.comprobanteFile.name);
+
+    const headers = new HttpHeaders({ 'X-Auth-Token': `${token}` });
+
+    return new Promise(resolve => {
+      this.http.post<any>(`${API_URLINTER}portalcli/guardar_comprobante_retencion`, formData, { headers }).subscribe({
+        next: response => {
+          if (response?.success === true) {
+            resolve({ ok: true });
+          } else {
+            resolve({ ok: false, error: response?.message || response?.mensaje || 'No se pudo guardar el comprobante.' });
+          }
+        },
+        error: error => resolve({
+          ok: false,
+          error: error?.error?.message || error?.error?.mensaje || 'No se pudo conectar con el servidor.'
+        })
+      });
+    });
+  }
+
+  private mostrarAdvertenciaComprobante(error: string): void {
+    this.isUploading = false;
+    this.uploadProgress = 100;
+    this.retencionSeleccionada = null;
+    this.comprobanteFile = null;
+    Swal.fire({
+      icon: 'warning',
+      title: 'Retención registrada',
+      text: `La retención quedó registrada, pero no se pudo guardar el comprobante: ${error}`,
+      confirmButtonText: 'Entendido'
+    });
+    this.fetchRetenciones();
+  }
 
   onComprobanteInput() {
     this.comprobanteError = null;
