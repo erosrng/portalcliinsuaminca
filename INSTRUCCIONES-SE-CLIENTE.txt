@@ -506,7 +506,7 @@ Endpoint actual:
 
 Producción actual:
 
-    https://d2wnvkodoh477y.cloudfront.net/proteoerp/api/logincli/solicitud_cliente
+    https://insuaminca.ravenscorps.com/proteoerp/api/logincli/solicitud_cliente
 
 Nota: usa el mismo API público que login y registrocli (API_URLINTER),
 por lo que no requiere API key.
