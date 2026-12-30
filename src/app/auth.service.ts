@@ -28,6 +28,7 @@ export class AuthService {
   private jwtHelper = new JwtHelperService();
   private _codCli: string | null = null;
   private isHandlingSessionExpired = false;
+  private logoutInProgress = false;
 
   constructor(private router: Router) {
         this.validateAndLoadToken();
@@ -173,28 +174,42 @@ export class AuthService {
     return this.decodedToken ? this.decodedToken.API_TIME : null;
   }
 
-  async logout(showMsg: boolean = false): Promise<void> {
-  if (showMsg) {
-    await Swal.fire({
-      icon: 'info',
-      title: 'Sesión Finalizada',
-      text: 'Tu sesión ha vencido o los datos de cliente no son válidos. Por seguridad, debes ingresar de nuevo.',
-      confirmButtonColor: '#1a237e', // Tu azul corporativo
-      timer: 4000,
-      timerProgressBar: true
-    });
+  isLoggingOut(): boolean {
+    return this.logoutInProgress;
   }
 
-  // Limpieza total
-  localStorage.clear();
-  this.token = null;
-  this.decodedToken = null;
-  this._codCli = null;
-  this.isHandlingSessionExpired = false;
-  
-  // Redirección
-  this.router.navigate(['/login']);
-}
+  async logout(showMsg: boolean = false): Promise<void> {
+    // Evita alertas y redirecciones repetidas cuando varias peticiones
+    // concurrentes responden 401 con el mismo token vencido.
+    if (this.logoutInProgress) {
+      return;
+    }
+    this.logoutInProgress = true;
+    try {
+      if (showMsg) {
+        await Swal.fire({
+          icon: 'info',
+          title: 'Sesión Finalizada',
+          text: 'Tu sesión ha vencido o los datos de cliente no son válidos. Por seguridad, debes ingresar de nuevo.',
+          confirmButtonColor: '#1a237e', // Tu azul corporativo
+          timer: 4000,
+          timerProgressBar: true
+        });
+      }
+
+      // Limpieza total
+      localStorage.clear();
+      this.token = null;
+      this.decodedToken = null;
+      this._codCli = null;
+      this.isHandlingSessionExpired = false;
+
+      // Redirección
+      await this.router.navigate(['/login']);
+    } finally {
+      this.logoutInProgress = false;
+    }
+  }
 
   // Modificado para aceptar un token como argumento opcional
   async handleSessionExpired(invalidToken: string | null = null): Promise<void> {

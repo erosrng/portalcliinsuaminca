@@ -1,4 +1,4 @@
-import {Component, ElementRef, ViewChild,TemplateRef,  AfterViewInit, signal} from '@angular/core'; // Importa AfterViewInit
+import {Component, ElementRef, ViewChild,TemplateRef, afterNextRender, signal} from '@angular/core';
 import {FormBuilder, FormGroup, FormsModule, ReactiveFormsModule, Validators} from '@angular/forms';
 import { Router } from '@angular/router';
 import { HttpClient } from '@angular/common/http';
@@ -39,7 +39,7 @@ import { MatDialog, MatDialogModule,MatDialogRef} from '@angular/material/dialog
 })
 
 
-export class LoginPageComponent implements AfterViewInit {
+export class LoginPageComponent {
   @ViewChild('recoveryDialog') recoveryDialog!: TemplateRef<any>;
   dialogRef!: MatDialogRef<any>;
 
@@ -75,6 +75,13 @@ export class LoginPageComponent implements AfterViewInit {
       idType: ['J', Validators.required],
       rif: ['', [Validators.required, Validators.pattern('^[0-9]{7,10}$')]],
     });
+
+    // Enfocar después del primer render para no disparar NG0100 en MatFormField.
+    afterNextRender(() => this.focusUserInput());
+  }
+
+  private focusUserInput(): void {
+    setTimeout(() => this.userInput?.nativeElement?.focus());
   }
 
   openRecoveryDialog(): void {
@@ -99,10 +106,6 @@ export class LoginPageComponent implements AfterViewInit {
     if (this.dialogRef) {
       this.dialogRef.close();
     }
-  }
-
-  ngAfterViewInit() {
-    this.userInput.nativeElement.focus(); // Enfoca el input de usuario al cargar la página
   }
 
   navigateTo(route: string){
@@ -132,7 +135,7 @@ export class LoginPageComponent implements AfterViewInit {
           this.isLoading = false;
           this.userData.user = ''; // Limpia el campo de usuario
           this.userData.password = ''; // Limpia el campo de contraseña
-          this.userInput.nativeElement.focus(); // Enfoca el input de usuario
+          this.focusUserInput(); // Enfoca el input de usuario
         } else {
           this.authService.setToken(response.api_key);
           this.route.navigate(['/home']);
@@ -144,7 +147,7 @@ export class LoginPageComponent implements AfterViewInit {
         this.isLoading = false;
         this.userData.user = ''; // Limpia el campo de usuario
         this.userData.password = ''; // Limpia el campo de contraseña
-        this.userInput.nativeElement.focus(); // Enfoca el input de usuario
+        this.focusUserInput(); // Enfoca el input de usuario
         console.error('Error de autenticación:', error);
       },
     });

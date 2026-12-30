@@ -1235,7 +1235,7 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
      * cada factura seleccionada (saldo + difc - ppago - reteiva), no el monto
      * distribuido. El API replica la inserción de _pre_pccli_insert.
      */
-    private agregarDetallePccli(formData: FormData, facturasFallback: PagoFacturaPayload[] = []): void {
+    private agregarDetallePccli(campos: Record<string, string>, facturasFallback: PagoFacturaPayload[] = []): void {
       const claves = this.getSelectedKeys();
       const keys = claves.length > 0 ? claves : facturasFallback.map(f => f.key);
 
@@ -1252,18 +1252,41 @@ fechaAnterior: any = null; // Guardará la fecha antes del cambio
         const abonoPccli = this.redondear(saldo + difc - ppago - reteiva);
         const montoAPagar = this.redondear(item.montoAPagar);
 
-        formData.append(`facturas[${index}][tipo_doc]`, data.tipo_doc);
-        formData.append(`facturas[${index}][numero]`, data.numero);
-        formData.append(`facturas[${index}][monto]`, monto.toFixed(2));
-        formData.append(`facturas[${index}][montoAPagar]`, montoAPagar.toFixed(2));
-        formData.append(`facturas[${index}][saldo]`, saldo.toFixed(2));
-        formData.append(`facturas[${index}][abono]`, abonoPccli.toFixed(2));
-        formData.append(`facturas[${index}][ppago]`, ppago.toFixed(2));
-        formData.append(`facturas[${index}][difc]`, difc.toFixed(2));
-        formData.append(`facturas[${index}][reteiva]`, reteiva.toFixed(2));
-        formData.append(`facturas[${index}][cdolar]`, String(Number(data.cdolar) || 1));
-        formData.append(`facturas[${index}][preabono]`, String(Number(data.preabono) || 0));
-        formData.append(`facturas[${index}][priori]`, 'S');
+        campos[`facturas[${index}][tipo_doc]`] = data.tipo_doc;
+        campos[`facturas[${index}][numero]`] = data.numero;
+        campos[`facturas[${index}][monto]`] = monto.toFixed(2);
+        campos[`facturas[${index}][montoAPagar]`] = montoAPagar.toFixed(2);
+        campos[`facturas[${index}][saldo]`] = saldo.toFixed(2);
+        campos[`facturas[${index}][abono]`] = abonoPccli.toFixed(2);
+        campos[`facturas[${index}][ppago]`] = ppago.toFixed(2);
+        campos[`facturas[${index}][difc]`] = difc.toFixed(2);
+        campos[`facturas[${index}][reteiva]`] = reteiva.toFixed(2);
+        campos[`facturas[${index}][cdolar]`] = String(Number(data.cdolar) || 1);
+        campos[`facturas[${index}][preabono]`] = String(Number(data.preabono) || 0);
+        campos[`facturas[${index}][priori]`] = 'S';
+      });
+    }
+
+    /**
+     * El endpoint de pagos pierde los arreglos anidados (facturas[...]) cuando
+     * el request viaja como multipart/form-data. Por eso los pagos se envían
+     * URL-encoded y el comprobante se sube después con guardar_comprobante.
+     */
+    private serializarFormulario(campos: Record<string, string>): string {
+      return Object.keys(campos)
+        .map(key => `${encodeURIComponent(key)}=${encodeURIComponent(campos[key] ?? '')}`)
+        .join('&');
+    }
+
+    private escaparHtml(valor: string): string {
+      return String(valor).replace(/[&<>"']/g, caracter => {
+        switch (caracter) {
+          case '&': return '&amp;';
+          case '<': return '&lt;';
+          case '>': return '&gt;';
+          case '"': return '&quot;';
+          default: return '&#39;';
+        }
       });
     }
 
@@ -1750,49 +1773,51 @@ onFileSelected(event: Event): void {
 
   // Función para registrar el pago (sin el archivo)
     private async registrarPago(facturasSeleccionadas: PagoFacturaPayload[], codCli: string | null): Promise<any> {
-  const formData = new FormData();
+  const campos: Record<string, string> = {};
   const token = this.authService.getToken();
 
   // Datos generales del pago
-  formData.append('codCli', codCli ?? '');
-  formData.append('descripcion', this.facturasACancelar);
-  formData.append('referencia', this.numeroReferencia);
-  formData.append('monto', this.montoACancelar.toFixed(2));
-  formData.append('montod', this.montoACancelard.toFixed(2));
+  campos['codCli'] = codCli ?? '';
+  campos['descripcion'] = this.facturasACancelar;
+  campos['referencia'] = this.numeroReferencia;
+  campos['monto'] = this.montoACancelar.toFixed(2);
+  campos['montod'] = this.montoACancelard.toFixed(2);
 
   // Contrato compatible con pccli: monto recibido + abono completo por factura.
-  formData.append('modo_pccli', 'S');
-  formData.append('servicio', this.montoACancelar.toFixed(2));
-  formData.append('cambiod', this.metodoPagoSeleccionado === 'USD' ? this.montoTransferido.toFixed(2) : '0.00');
-  formData.append('percepcion', '0');
-  formData.append('multip', 'N');
-  formData.append('descua', '0.00');
-  formData.append('tipo_doc', 'AB');
-  formData.append('fpago', 'NC');
-  formData.append('pedido', '');
+  campos['modo_pccli'] = 'S';
+  campos['servicio'] = this.montoACancelar.toFixed(2);
+  campos['cambiod'] = this.metodoPagoSeleccionado === 'USD' ? this.montoTransferido.toFixed(2) : '0.00';
+  campos['percepcion'] = '0';
+  campos['multip'] = 'N';
+  campos['descua'] = '0.00';
+  campos['tipo_doc'] = 'AB';
+  campos['fpago'] = 'NC';
+  campos['pedido'] = '';
 
   // Datos del banco si existe cuenta seleccionada
   if (this.cuentaSeleccionada) {
-    formData.append('codigo_banco', this.cuentaSeleccionada.codbanc);
-    formData.append('banco', this.cuentaSeleccionada.banco);
-    formData.append('bancocli', this.cuentaSeleccionada.banco);
-    formData.append('cuenta', this.cuentaSeleccionada.numcuent);
+    campos['codigo_banco'] = this.cuentaSeleccionada.codbanc;
+    campos['banco'] = this.cuentaSeleccionada.banco;
+    campos['bancocli'] = this.cuentaSeleccionada.banco;
+    campos['cuenta'] = this.cuentaSeleccionada.numcuent;
   }
 
   // Tipo de pago y moneda
   if (this.fechaTransferencia) {
-    formData.append('fbanco', this.fechaTransferenciaTexto);
+    campos['fbanco'] = this.fechaTransferenciaTexto;
   }
 
-  formData.append('tipo_pago', this.tipoPagoSeleccionado);
-  formData.append('moneda', this.metodoPagoSeleccionado);
+  campos['tipo_pago'] = this.tipoPagoSeleccionado;
+  campos['moneda'] = this.metodoPagoSeleccionado;
 
   // Detalle con el mismo contrato que pccli: abono completo por factura.
   // El API recalcula ppago/difc/reteiva desde smov y actualiza smov/itgecli.
-  this.agregarDetallePccli(formData, facturasSeleccionadas);
+  this.agregarDetallePccli(campos, facturasSeleccionadas);
 
+  const body = this.serializarFormulario(campos);
   const headers = new HttpHeaders({
-    'X-Auth-Token': `${token}`
+    'X-Auth-Token': `${token}`,
+    'Content-Type': 'application/x-www-form-urlencoded'
   });
 
   try {
@@ -1809,8 +1834,7 @@ onFileSelected(event: Event): void {
       didOpen: () => Swal.showLoading()
     });
 
-    // Cambia 'portalcli/revisagestion' por la ruta real que le des en tus rutas de CodeIgniter
-    const checkGestion: any = await this.http.post(`${API_URLINTER}portalcli/revisagestion`, formData, { headers }).toPromise();
+    const checkGestion: any = await this.http.post(`${API_URLINTER}portalcli/revisagestion`, body, { headers }).toPromise();
 
     if (!checkGestion || checkGestion.status === false) {
       let detalleFacturas = '';
@@ -1831,17 +1855,15 @@ onFileSelected(event: Event): void {
     }
     // ==========================================
 
-    // Agregar el comprobante DESPUÉS de revisagestion para que viaje en la misma petición de enviapago
-    // (así no se reutiliza un FormData con archivo en dos peticiones y el archivo siempre llega)
-    if (this.archivoComprobante) {
-      formData.append('comprobante', this.archivoComprobante);
-    }
-
-    // Si pasa la validación, procedemos a registrar el pago normalmente
-    // Nota: El loading se mantiene abierto o se refresca implícitamente aquí
-    const response: any = await this.http.post(`${API_URLINTER}portalcli/enviapago`, formData, { headers }).toPromise();
+    // Si pasa la validación, procedemos a registrar el pago normalmente.
+    // El comprobante se sube después, con guardar_comprobante, porque en
+    // multipart/form-data el API no recibe el arreglo facturas[...].
+    const response: any = await this.http.post(`${API_URLINTER}portalcli/enviapago`, body, { headers }).toPromise();
 
     if (response?.status) {
+      const comprobante = this.archivoComprobante
+        ? await this.enviarComprobante(response.idPago)
+        : { ok: true };
       Swal.close();
       const resumenPago = `
         <p>${response.mensaje}</p>
@@ -1849,19 +1871,15 @@ onFileSelected(event: Event): void {
           <p><strong>Referencia:</strong> ${this.numeroReferencia}</p>
           <p><strong>Total pagado:</strong> ${this.metodoPagoSeleccionado === 'VES' ? 'Bs ' : '$ '}${this.montoACancelar.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",")}</p>
         </div>
+        ${comprobante.ok ? '' : `<p class="text-danger mt-2">El pago quedó registrado, pero no se pudo guardar el comprobante: ${this.escaparHtml(comprobante.error || 'error desconocido')}</p>`}
       `;
 
       Swal.fire({
         title: 'Pago registrado',
         html: resumenPago,
-        icon: 'success'
+        icon: comprobante.ok ? 'success' : 'warning'
       });
       this.pagedPagos = [];
-
-      // Si el comprobante no se guardó en la misma petición, reintentarlo por la segunda vía
-      if (response.comprobante_guardado === false && this.archivoComprobante) {
-        await this.enviarComprobante(response.idPago);
-      }
 
       return { success: true, idPago: response.idPago };
     } else {
@@ -2348,7 +2366,7 @@ private guardarComprobanteBBVA(comprobante: string, codCli: string): void {
  * Dibuja el botón de pago sin depender de los JS del banco.
  *
  * El instructivo de BBVA indica que el botón recibe los parámetros
- * parametro1..parametro5, apikey, firma y opcion. La firma HMAC se calcula en
+ * parametro1..parametro5, apikey y firma. La firma HMAC se calcula en
  * el ERP; acá solo se construye el formulario que abre la pasarela.
  */
 private dibujarBotonBBVA(params: BBVAParametrosBoton): void {
@@ -2366,6 +2384,11 @@ private dibujarBotonBBVA(params: BBVAParametrosBoton): void {
   form.style.display = 'none';
 
   const campos: Record<string, string> = {
+    // Contrato explícito del botón: cédula, comprobante corto y monto.
+    cedula: params.cedula,
+    comprobante: params.comprobante ?? params.factura,
+    monto: params.monto,
+    // Parámetros históricos del botón Provincial.
     parametro1: params.cedula,
     parametro2: params.monto,
     parametro3: params.campo,
@@ -2373,7 +2396,8 @@ private dibujarBotonBBVA(params: BBVAParametrosBoton): void {
     parametro5: params.descripcion,
     apikey: params.apikey,
     firma: params.firma,
-    opcion: String(params.opcion ?? 1),
+    // El "1" es el argumento de la función oficial del botón, no un campo
+    // del formulario POST. No se envía como `opcion`.
   };
 
   // Algunas versiones de la pasarela usan apiKey/API_KEY en lugar de apikey.
@@ -2487,14 +2511,15 @@ handleFileUpload(event: any) {
   Swal.fire('Éxito', 'Archivo cargado correctamente', 'success');
 }
 
-private async enviarComprobante(idPago: string): Promise<void> {
-  if (!this.archivoComprobante) return;
+private async enviarComprobante(idPago: string): Promise<{ ok: boolean; error?: string }> {
+  if (!this.archivoComprobante) return { ok: true };
+  if (!idPago) return { ok: false, error: 'El API no devolvió el ID del pago.' };
 
   const formData = new FormData();
   const token = this.authService.getToken();
 
   formData.append('comprobante', this.archivoComprobante);
-  formData.append('idPago', idPago);
+  formData.append('idPago', String(idPago));
 
   const headers = new HttpHeaders({
     'X-Auth-Token': `${token}`
@@ -2502,17 +2527,15 @@ private async enviarComprobante(idPago: string): Promise<void> {
 
   try {
     const response: any = await this.http.post(`${API_URLINTER}portalcli/guardar_comprobante`, formData, { headers }).toPromise();
-    if (response?.success) {
-      Swal.fire('Éxito', 'Comprobante subido correctamente', 'success');
-      this.resetearCampos();
-    } else {
-      Swal.fire('Advertencia', 'El pago se registró pero hubo un error al subir el comprobante', 'warning');
-      this.resetearCampos();
+    if (response?.success === true) {
+      return { ok: true };
     }
+    const error = response?.message || response?.mensaje || 'No se pudo guardar el comprobante.';
+    console.error('Error al guardar comprobante:', response);
+    return { ok: false, error };
   } catch (error) {
     console.error('Error al subir comprobante:', error);
-    Swal.fire('Advertencia', 'El pago se registró pero hubo un error al subir el comprobante', 'warning');
-    this.resetearCampos();
+    return { ok: false, error: 'No se pudo conectar con el servidor para guardar el comprobante.' };
   }
 }
 

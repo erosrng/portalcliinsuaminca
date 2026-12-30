@@ -3,6 +3,7 @@ import { HttpClient, HttpErrorResponse, HttpHeaders } from '@angular/common/http
 import { Observable, of, throwError } from 'rxjs';
 import { catchError, delay } from 'rxjs/operators';
 import { API_URLINTER } from '../app.config';
+import { environment } from '../../environments/environment';
 import { AuthService } from '../auth.service';
 
 /** Estados que devuelve el ERP para una orden del botón BBVA Provincial. */
@@ -15,15 +16,18 @@ export interface BBVAParametrosBoton {
   monto: string;
   campo: string;
   factura: string;
+  /** Comprobante corto (máx. 11) que se envía al botón. */
+  comprobante?: string;
   descripcion: string;
   apikey: string;
   firma: string;
-  opcion?: number;
 }
 
 export interface BBVACrearBotonResponse {
   status: boolean;
   comprobante?: string;
+  /** Comprobante corto usado por el botón; el interno de 16 queda en `comprobante`. */
+  comprobante_btn?: string;
   monto?: string;
   mensaje?: string;
   params?: BBVAParametrosBoton;
@@ -61,8 +65,9 @@ export interface BBVAFacturaPayload {
  * El frontend únicamente reenvía los parámetros que recibe del ERP.
  */
 export const BBVA_CONFIG = {
-  // El pago en línea BBVA queda oculto hasta que se habilite en producción.
-  bbvaHabilitado: false,
+  // El build de producción usa environment.ts (false). El build de práctica
+  // usa environment.practice.ts (true) mediante fileReplacements.
+  bbvaHabilitado: environment.bbvaHabilitado,
   bbvaUsarMock: false,
   rutaCrearBoton: 'portalcli/crear_boton_bbva',
   rutaEstadoBoton: 'portalcli/estado_boton_bbva',
@@ -93,31 +98,26 @@ export class BbvaProvincialService {
       return this.crearBotonMock(codCli, facturas);
     }
 
-    const formData = new FormData();
-    formData.append('codCli', codCli);
+    // El API pierde los arreglos anidados (facturas[...]) en multipart/form-data;
+    // por eso el payload se envía como application/x-www-form-urlencoded.
+    const campos: Record<string, string> = { codCli };
 
     facturas.forEach((factura, index) => {
-      formData.append(`facturas[${index}][tipo_doc]`, factura.tipo_doc);
-      formData.append(`facturas[${index}][numero]`, factura.numero);
-      formData.append(
-        `facturas[${index}][montoAPagar]`,
-        Number(factura.montoAPagar).toFixed(2)
-      );
+      campos[`facturas[${index}][tipo_doc]`] = factura.tipo_doc;
+      campos[`facturas[${index}][numero]`] = factura.numero;
+      campos[`facturas[${index}][montoAPagar]`] = Number(factura.montoAPagar).toFixed(2);
       if (factura.neto !== undefined) {
-        formData.append(
-          `facturas[${index}][neto]`,
-          Number(factura.neto).toFixed(2)
-        );
+        campos[`facturas[${index}][neto]`] = Number(factura.neto).toFixed(2);
       }
     });
 
     if (telefono) {
-      formData.append('telefono', telefono);
+      campos['telefono'] = telefono;
     }
 
     return this.http.post<BBVACrearBotonResponse>(
       `${API_URLINTER}${BBVA_CONFIG.rutaCrearBoton}`,
-      formData,
+      this.serializarFormulario(campos),
       { headers: this.headers() }
     ).pipe(
       catchError(error => this.normalizarErrorBBVA(error))
@@ -130,15 +130,14 @@ export class BbvaProvincialService {
       return this.consultarEstadoMock(comprobante);
     }
 
-    const formData = new FormData();
-    formData.append('comprobante', comprobante);
+    const campos: Record<string, string> = { comprobante };
     if (codCli) {
-      formData.append('codCli', codCli);
+      campos['codCli'] = codCli;
     }
 
     return this.http.post<BBVAEstadoResponse>(
       `${API_URLINTER}${BBVA_CONFIG.rutaEstadoBoton}`,
-      formData,
+      this.serializarFormulario(campos),
       { headers: this.headers() }
     ).pipe(
       catchError(error => this.normalizarErrorBBVA(error))
@@ -176,10 +175,17 @@ export class BbvaProvincialService {
     return throwError(() => error);
   }
 
+  private serializarFormulario(campos: Record<string, string>): string {
+    return Object.keys(campos)
+      .map(key => `${encodeURIComponent(key)}=${encodeURIComponent(campos[key] ?? '')}`)
+      .join('&');
+  }
+
   private headers(): HttpHeaders {
     const token = this.authService.getToken();
     return new HttpHeaders({
       'X-Auth-Token': `${token ?? ''}`,
+      'Content-Type': 'application/x-www-form-urlencoded',
     });
   }
 
@@ -209,7 +215,6 @@ export class BbvaProvincialService {
         descripcion: 'PAGO FACTURAS INSUAMINCA',
         apikey: 'MOCK_APIKEY',
         firma: 'MOCK_FIRMA',
-        opcion: 1,
       },
     };
 
